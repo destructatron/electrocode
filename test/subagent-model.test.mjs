@@ -100,6 +100,109 @@ describe.skipIf(!saved)("subagent round trip with a real model (saved default mo
       expect(childAnswer.model[0].content && JSON.stringify(childAnswer.model[0].content)).toContain(
         marker
       );
+
+      // The result footer hands the model the session id for follow-ups.
+      expect(JSON.stringify(resultEntry.model[0].content)).toContain(
+        `[subagent session ${childId} — send follow-ups with sessionId ${childId}`
+      );
+    }
+  );
+
+  it(
+    "follows up in an existing subagent session, which answers with its remembered context",
+    { timeout: 420_000 },
+    async () => {
+      const conv = await harness.createConversation(
+        { ownership: { kind: "ownerless" }, agent: { model: saved.model } },
+        ctx
+      );
+      const marker = `recall-${randomUUID().slice(0, 8)}`;
+      const task = `Remember this made-up word for later: ${marker}. Reply with exactly: ok`;
+
+      // callIds already seen — a round's result is a *new* subagent result
+      const seen = new Set();
+      const newResult = async () => {
+        const { items } = await conv.entries({ order: "descending" }, 100, undefined, ctx);
+        const fresh = items.find(
+          (e) =>
+            e.kind === "pi.tool-result" &&
+            e.model?.[0]?.toolName === "subagent" &&
+            !seen.has(e.model[0].toolCallId)
+        );
+        if (fresh) seen.add(fresh.model[0].toolCallId);
+        return fresh ?? null;
+      };
+      const round = async (content) => {
+        const settled = await (await conv.submit({ type: "input", content }, ctx)).wait(ctx);
+        return settled.status === "done" ? newResult() : null;
+      };
+
+      // Round 1: launch. The model decides whether to call the tool — retry.
+      let spawn = null;
+      for (let attempt = 0; attempt < 3 && !spawn; attempt++) {
+        spawn = await round(
+          attempt === 0
+            ? `Use the subagent tool exactly once. Give it this task: "${task}".`
+            : `Call the subagent tool now (no sessionId) with exactly this task: "${task}".`
+        );
+      }
+      expect(spawn, "the model launched a subagent").toBeTruthy();
+      const spawnedId = Number(
+        JSON.stringify(spawn.model[0].content)?.match(/\[subagent session (\d+)/)?.[1]
+      );
+      expect(Number.isInteger(spawnedId) && spawnedId > 0).toBe(true);
+
+      const { items: childrenBefore } = await harness.commit(
+        (tx) => tx.scanConversations({ ownerConversationId: conv.id }, 50, undefined),
+        ctx
+      );
+
+      // Round 2: follow up by id — the child must answer from its memory of
+      // round 1, which only it has. That proves the message reached the SAME
+      // session instead of a fresh one.
+      let follow = null;
+      for (let attempt = 0; attempt < 3 && !follow; attempt++) {
+        follow = await round(
+          `Use the subagent tool with sessionId ${spawnedId}. Give it this task: "What made-up word did I earlier ask you to remember? Reply with just that word." Do not answer the word yourself.`
+        );
+      }
+      expect(follow, "the model sent the follow-up").toBeTruthy();
+      expect(follow.model[0].isError).not.toBe(true);
+      const followText = JSON.stringify(follow.model[0].content);
+      expect(followText, "the subagent recalled the marker").toContain(marker);
+      expect(followText).toContain(`[subagent session ${spawnedId}`);
+
+      // The follow-up went to the existing child: no new sessions appeared,
+      // and the marker lives in the child's own transcript.
+      const { items: childrenAfter } = await harness.commit(
+        (tx) => tx.scanConversations({ ownerConversationId: conv.id }, 50, undefined),
+        ctx
+      );
+      expect(childrenAfter.length).toBe(childrenBefore.length);
+      const child = await harness.conversation(
+        childrenAfter.find((r) => Number(r.id) === spawnedId).id,
+        ctx
+      );
+      const { items: childEntries } = await child.entries({ order: "descending" }, 100, undefined, ctx);
+      expect(childEntries.filter((e) => e.kind === "pi.user").length).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(childEntries.filter((e) => e.kind === "pi.assistant"))).toContain(marker);
+
+      // A hallucinated id is refused with guidance, not delivered elsewhere.
+      // (Whether the model even tries the bogus id is up to it — retry, then
+      // the refusal itself is deterministic tool behavior.)
+      let refused = null;
+      for (let attempt = 0; attempt < 3 && !refused; attempt++) {
+        const result = await round(
+          `Call the subagent tool exactly once with sessionId 999999 and task "ping" — yes, an id you were never given. Then report the tool result verbatim.`
+        );
+        if (result && JSON.stringify(result.model[0].content).includes("No subagent session 999999")) {
+          refused = result;
+        }
+      }
+      expect(refused, "the tool refused a sessionId it does not own").toBeTruthy();
+      expect(refused.model[0].isError).toBe(true);
+      // The refusal names the sessions that ARE addressable from here.
+      expect(JSON.stringify(refused.model[0].content)).toContain(String(spawnedId));
     }
   );
 });

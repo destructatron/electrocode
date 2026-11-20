@@ -128,6 +128,19 @@ and `main/index.ts`. The renderer only ever talks to the app through
   (the card's open button needs its native activation). The subagent's full
   final message returns to the parent un-truncated — that is the point of the
   delegation.
+- **Subagent follow-ups continue an existing child session.** The result's
+  footer hands the model `[subagent session N — …]`; `subagent({ task,
+  sessionId: N })` messages that child instead of spawning (queued into the
+  child's inbox with `whenBusy: "followUp"` — it may be mid-run, even on a
+  message the user sent it directly). Validation is mandatory: sessionId is
+  honored only when the child's owner edge names the calling conversation
+  (`record.owner.conversationId === api.conversationId`), otherwise the call
+  errors and lists the addressable ids — a borrowed or hallucinated id must
+  never inject prompts into another session. Follow-up answers are scanned
+  from entries committed *after the call started* (`minEntryId`), or the
+  previous turn's answer would look like the new one. Ownership edges survive
+  the spawning task settling (the scheduler walks the subtree through
+  settled tasks), so parent-abort and delete cascades still cover the child.
 - **Fetched model lists need a persistent `ModelsStore`** — `builtinModels`
   defaults to an in-memory store, so a dynamic provider's models would vanish
   on restart (empty model menu). The app passes `createFileModelsStore`
