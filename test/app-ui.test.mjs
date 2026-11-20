@@ -8,7 +8,6 @@ import { dirname, join } from "node:path";
 import { launchApp, killApp, connectRenderer } from "./helpers/cdp.mjs";
 import { configuredProviders, savedDefaultModel } from "./helpers/pi.mjs";
 
-const PORT = 9311;
 const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The live tests run against the app's saved default model (settings.json),
 // so any developer with a configured default model can run them. `configured`
@@ -23,7 +22,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
   const launched = await launchApp({
-    port: PORT,
     projectRoot: PROJECT_ROOT,
     // Run the UI against the developer's real saved settings/keys. The model
     // catalog is seeded too: when the saved default model lives on a custom

@@ -18,6 +18,16 @@ if (!process.argv.some((arg) => arg.startsWith("--user-data-dir"))) {
   app.setPath("userData", join(app.getPath("appData"), "electrocode"));
 }
 
+// Test-run marker: test/helpers/cdp.mjs and scripts/smoke-packaged.mjs pass
+// this switch to every app instance they drive. It makes test processes
+// distinguishable from a normal instance (an orphan sweep targets them by
+// command line — see cdp.mjs) and opts them out of the single-instance lock:
+// that lock lives in userData, so a test run is isolated from a normally
+// running app only by its throwaway --user-data-dir. With the marker, a
+// profile clash can never make a test instance quit itself or hand its args
+// to the user's live window. Keep the string in sync with the launchers.
+const isTestRun = process.argv.includes("--electrocode-test-run");
+
 let win: BrowserWindow | null = null;
 let runtime: Runtime;
 
@@ -147,7 +157,7 @@ export async function bootstrap(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
-  if (!app.requestSingleInstanceLock()) {
+  if (!isTestRun && !app.requestSingleInstanceLock()) {
     app.quit();
     return;
   }

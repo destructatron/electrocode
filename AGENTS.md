@@ -184,18 +184,28 @@ The screen and the accessibility tree must always show the *same* state:
 - Live-model tests skip automatically when the app has no saved default
   model (`savedDefaultModel()` in `test/helpers/pi.mjs` reads the real
   `settings.json`).
-- **Interrupted UI runs leave a detached test app behind.** `launchApp`
-  spawns the child detached, so killing vitest does not kill it; it keeps
-  holding CDP port 9311, and the next run's probe would silently drive the
-  zombie (old build, stale state). `launchApp` now fails fast when the port
-  is already serving — clean up with
-  `pkill -f "remote-debugging-port=9311"` and re-run.
+- **UI tests are safe to run while another Electrocode instance is up.**
+  Every test-driven launch carries the switch `--electrocode-test-run`
+  (recognised in `src/main/index.ts` — test runs skip
+  `requestSingleInstanceLock()`, whose lock lives in userData) and uses
+  `--remote-debugging-port=0`; the real port is read back from
+  `<userData>/DevToolsActivePort`, so CDP can only ever attach to the
+  instance the run launched — never the user's app or a concurrent run
+  (no fixed port to collide on).
+- **Interrupted UI runs self-heal.** `launchApp` spawns the child detached,
+  so killing vitest does not kill the app. The next `launchApp` sweeps
+  orphans automatically: processes whose command line contains the test
+  marker *and* this project's path and whose parent is launchd (ppid 1 —
+  the launcher died with the interrupted run) are killed by process group,
+  and their temp profiles removed. A live run's app (living parent) and a
+  normal instance (no marker) are never touched.
 - **Model output is non-deterministic.** Assert on deterministic surfaces:
   the user prompt (deliberately >200 chars so it summarizes), DOM structure,
   aria-label invariants. The UI test retries the model run 3× because the
   inference server occasionally fails a run (the UI then shows a run-failure
   card).
-- `test/app-ui.test.mjs` launches the **built** app over CDP on port 9311 in
+- `test/app-ui.test.mjs` launches the **built** app over CDP (ephemeral
+  port, see above) in
   a **temp `--user-data-dir`** (`test/helpers/cdp.mjs`), drives the real React
   UI, and collects `console.error`/exceptions. Never point tests at the real
   `~/Library/Application Support/electrocode` profile; tests clean up the

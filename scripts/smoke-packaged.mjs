@@ -6,7 +6,7 @@
 // Usage: npm run package:mac && node scripts/smoke-packaged.mjs
 // (or: node scripts/smoke-packaged.mjs <path-to-app-binary>)
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,13 +35,38 @@ function findBinary() {
 }
 
 const binary = findBinary();
-const port = Number(process.env.SMOKE_PORT ?? 9421);
+// 0 = let Chromium pick a free ephemeral port and record it in
+// <userData>/DevToolsActivePort (read back below), so a normally running
+// app — or a concurrent test run — can never collide with us.
+// SMOKE_PORT forces a fixed port for manual attaching.
+const requestedPort = Number(process.env.SMOKE_PORT ?? 0);
+// Keep in sync with src/main/index.ts: marks this as a test-driven instance
+// (skips the single-instance lock) and lets orphan sweeps target it by argv.
+const TEST_MARKER = "--electrocode-test-run";
 const userData = mkdtempSync(join(tmpdir(), `electrocode-smoke-${Date.now()}`));
-const child = spawn(binary, [`--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
-  detached: true,
-  stdio: "ignore"
-});
+const child = spawn(
+  binary,
+  [TEST_MARKER, `--remote-debugging-port=${requestedPort}`, `--user-data-dir=${userData}`],
+  {
+    detached: true,
+    stdio: "ignore"
+  }
+);
 
+let port = requestedPort;
+if (!port) {
+  const portFile = join(userData, "DevToolsActivePort");
+  for (let i = 0; i < 150 && !port; i++) {
+    if (existsSync(portFile)) {
+      port = Number(readFileSync(portFile, "utf8").split("\n", 1)[0].trim()) || 0;
+    }
+    if (!port) await sleep(200);
+  }
+  if (!port) {
+    console.error("packaged app did not write DevToolsActivePort in time");
+    process.exit(1);
+  }
+}
 const base = `http://127.0.0.1:${port}`;
 let wsUrl = null;
 for (let i = 0; i < 100 && !wsUrl; i++) {

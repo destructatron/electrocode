@@ -1,8 +1,8 @@
 // CDP driver for the app-ui test: launches the built Electron app with
 // remote debugging in an isolated user-data dir, connects to the renderer,
 // and offers evaluate() plus a console-error collector.
-import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -10,40 +10,106 @@ import { appDataDir } from "./pi.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Keep in sync with src/main/index.ts (isTestRun). Present in the command
+// line of every test-driven instance — including Chromium's helper processes,
+// which inherit the switches — so the orphan sweep can target whole process
+// groups, and a normally running app can never match.
+export const TEST_MARKER = "--electrocode-test-run";
+
+const normalizePath = (p) => p.replace(/^\/private\/(var|tmp)/, "/$1");
+
+/**
+ * Kill test apps orphaned by an interrupted run. launchApp spawns detached,
+ * so killing vitest does not kill the app: its launcher survives, reparented
+ * to launchd (ppid 1). A live concurrent run's processes still have a living
+ * parent, and a normal app instance never carries the marker, so neither is
+ * touched. Matching additionally requires the project root, so a test run
+ * from a different checkout is left alone too.
+ */
+function sweepOrphanedTestApps(projectRoot) {
+  let listing = "";
+  try {
+    listing = execFileSync("ps", ["-axo", "pid=,ppid=,pgid=,args="], {
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024
+    });
+  } catch {
+    return; // no ps (Windows) — the sweep is best-effort
+  }
+  const rows = [];
+  for (const line of listing.split("\n")) {
+    if (!line.includes(TEST_MARKER) || !line.includes(projectRoot)) continue;
+    const [pid, ppid, pgid] = line.trim().split(/\s+/);
+    rows.push({ pgid: Number(pgid), orphan: ppid === "1", line });
+  }
+  const groups = new Set(rows.filter((r) => r.orphan).map((r) => r.pgid));
+  if (!groups.size) return;
+  for (const pgid of groups) {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+  for (const row of rows) {
+    if (!groups.has(row.pgid)) continue;
+    const dir = row.line.match(/--user-data-dir=(\S*electrocode-(?:ui|smoke)-\S+)/)?.[1];
+    if (dir && normalizePath(dir).startsWith(normalizePath(tmpdir()))) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
 /**
  * Launch the built app. `seed` copies these files from the developer's real
  * app data dir into the temp profile *before* the app starts, so the UI
  * tests run against the same saved settings/keys the developer uses (the
  * live tests are gated on the saved default model).
+ *
+ * The app is started with `--remote-debugging-port=0`, so Chromium binds an
+ * ephemeral free port and records it in <userData>/DevToolsActivePort. The
+ * port is read back from *this child's* throwaway profile, so CDP discovery
+ * can only ever find the instance we launched — never an already-running
+ * app or another test run (which previously shared a fixed port, and could
+ * only fail fast, not tell zombie from live).
  */
-export async function launchApp({ port, projectRoot, seed = [] }) {
+export async function launchApp({ projectRoot, seed = [] }) {
   const userData = mkdtempSync(join(tmpdir(), `electrocode-ui-${randomUUID()}`));
   const realData = appDataDir();
   for (const file of seed) {
     const from = join(realData, file);
     if (existsSync(from)) copyFileSync(from, join(userData, file));
   }
-  // Fail fast when a stale test app (e.g. from an interrupted run — the child
-  // is detached, so killing vitest does not kill it) still owns the debugging
-  // port: without this, the CDP probe below would connect to the zombie and
-  // the test would silently drive the wrong app.
-  try {
-    await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(1000) });
-    throw new Error(
-      `remote debugging port ${port} is already in use — a stale test app is still running (an interrupted run leaves it behind); kill it (pkill -f "remote-debugging-port=${port}") and re-run`
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("remote debugging port")) throw error;
-    /* port free (fetch rejected) — or the probe itself failed; continue */
-  }
+  sweepOrphanedTestApps(projectRoot);
+  let exited = null;
   const child = spawn(
     join(projectRoot, "node_modules", ".bin", "electron"),
-    [".", `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`],
+    [".", TEST_MARKER, `--remote-debugging-port=0`, `--user-data-dir=${userData}`],
     { cwd: projectRoot, detached: true, stdio: "ignore" }
   );
+  child.on("exit", (code) => {
+    exited = code;
+  });
+
+  const portFile = join(userData, "DevToolsActivePort");
+  let port = 0;
+  for (let i = 0; i < 150 && !port && !exited; i++) {
+    if (existsSync(portFile)) {
+      port = Number(readFileSync(portFile, "utf8").split("\n", 1)[0].trim());
+    }
+    if (!port) await sleep(200);
+  }
+  if (!port) {
+    throw new Error(
+      exited !== null
+        ? `test app exited (code ${exited}) before opening a DevTools port`
+        : `test app did not write ${portFile} in time`
+    );
+  }
+
   const base = `http://127.0.0.1:${port}`;
   let targets = null;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 100 && !exited; i++) {
     try {
       targets = await (await fetch(`${base}/json`)).json();
       if (targets.some((t) => t.title === "Electrocode")) break;
@@ -52,7 +118,7 @@ export async function launchApp({ port, projectRoot, seed = [] }) {
     }
     await sleep(300);
   }
-  return { child, base, userData, targets };
+  return { child, base, userData, port, targets };
 }
 
 export async function killApp(child, userData) {
