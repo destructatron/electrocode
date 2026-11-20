@@ -105,6 +105,29 @@ and `main/index.ts`. The renderer only ever talks to the app through
   must return `{ auth: {} }`, not `undefined`: `undefined` means “not
   configured”, which makes `models.refresh()` skip the provider silently and
   blocks its chat.
+- **Subagents are task-owned conversations, not app sessions.** `subagent.ts`
+  implements pi-durable's documented pattern ("Abort and Subagents" in the
+  pi-durable README): inside `api.commit()` the tool creates the child with
+  `ownership: { kind: "task", taskId: api.taskId }`, configures it with
+  `extensions: { remove: [subagentExtension] }` (a task-owned conversation
+  copies the parent's agent; without this, subagents nest), submits with a
+  deterministic `requestId`, and is `replay: "safe"` — a post-crash rerun
+  finds the same child via `tx.scanConversations({ ownerTaskId })` and the
+  same submission via the request id, never a second subagent. Ownership
+  gives the lifecycle: the parent's abort/Esc tears down the child, and the
+  parent's turn is not idle while the child runs. The UI contract:
+  `listSessions` **hides** task-owned conversations (`record.owner`) so long
+  runs don't clutter the sidebar — a subagent is opened only from its tool
+  card, which keys off the call's `details.conversationId` (the live slot and
+  the result entry both carry it); `ChatViewState.parent` (from
+  `view.conversation.owner`) powers the child's "Back to parent session"
+  header button; `deleteSession` aborts the parent (cascading into the
+  subtree) and deletes child rows found via
+  `tx.scanConversations({ ownerConversationId })`. The list keydown handler
+  must not treat Enter/r as message toggles when a BUTTON is the event target
+  (the card's open button needs its native activation). The subagent's full
+  final message returns to the parent un-truncated — that is the point of the
+  delegation.
 - **Fetched model lists need a persistent `ModelsStore`** — `builtinModels`
   defaults to an in-memory store, so a dynamic provider's models would vanish
   on restart (empty model menu). The app passes `createFileModelsStore`

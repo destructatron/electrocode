@@ -5,6 +5,7 @@ import {
   announceEntry,
   announceLiveDelta,
   runFailureReason,
+  toolResultInfo,
   truncate
 } from "../src/renderer/src/announce.js";
 
@@ -224,6 +225,23 @@ describe("announceLiveDelta", () => {
     );
     expect(seen).toContain("Running the bash tool");
   });
+  it("announces a subagent session once its id appears in the slot details", () => {
+    const seen: string[] = [];
+    announceLiveDelta(
+      { tools: [{ callId: "1", name: "subagent", status: "running" }] } as any,
+      { tools: [{ callId: "1", name: "subagent", status: "running", details: { conversationId: 42 } }] } as any,
+      (t) => seen.push(t)
+    );
+    expect(seen).toContain("Subagent session started — open it from the tool card");
+    // later frames carrying the same details stay quiet
+    seen.length = 0;
+    announceLiveDelta(
+      { tools: [{ callId: "1", name: "subagent", status: "running", details: { conversationId: 42 } }] } as any,
+      { tools: [{ callId: "1", name: "subagent", status: "running", details: { conversationId: 42 } }] } as any,
+      (t) => seen.push(t)
+    );
+    expect(seen).toEqual([]);
+  });
   it("announces new run failures", () => {
     const seen: string[] = [];
     announceLiveDelta(
@@ -237,5 +255,21 @@ describe("announceLiveDelta", () => {
     const seen: string[] = [];
     announceLiveDelta({ run: true } as any, { run: true } as any, (t) => seen.push(t));
     expect(seen).toEqual([]);
+  });
+});
+
+describe("toolResultInfo", () => {
+  it("reads settled details from the model message", () => {
+    // pi-durable's appendToolResult puts a result's details on the message;
+    // the subagent tool card depends on finding the child id there.
+    const entry: any = {
+      id: 1,
+      kind: "pi.tool-result",
+      data: { diagnostics: [] },
+      model: [
+        { role: "toolResult", toolName: "subagent", content: [], isError: false, details: { conversationId: 42 } }
+      ]
+    };
+    expect(toolResultInfo(entry).details).toEqual({ conversationId: 42 });
   });
 });

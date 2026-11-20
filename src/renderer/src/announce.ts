@@ -96,7 +96,9 @@ export function toolResultInfo(entry: EntryView): {
     toolName: String(m.toolName ?? "tool"),
     isError: Boolean(m.isError),
     text: contentText(m.content),
-    details: (entry.data as Record<string, unknown> | undefined)?.details
+    // The harness stores a settled result's details on the model message
+    // (`appendToolResult`); `data` only carries diagnostics.
+    details: m.details ?? (entry.data as Record<string, unknown> | undefined)?.details
   };
 }
 
@@ -198,17 +200,29 @@ export function runFailureReason(reason: string): string {
   }
 }
 
+/** The child session a running subagent call publishes in its slot details. */
+function subagentSlotId(details: unknown): number | null {
+  const id = (details as { conversationId?: unknown } | undefined)?.conversationId;
+  return typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null;
+}
+
 /** What changed in live state that deserves an announcement. */
 export function announceLiveDelta(
   before: LiveView | undefined,
   after: LiveView | undefined,
   onAnnounce: (text: string) => void
 ): void {
-  const beforeTools = new Map((before?.tools ?? []).map((t) => [t.callId, t.status]));
+  const beforeTools = new Map((before?.tools ?? []).map((t) => [t.callId, t]));
   for (const tool of after?.tools ?? []) {
     const prev = beforeTools.get(tool.callId);
-    if (tool.status === "running" && prev === "pending") {
+    if (tool.status === "running" && prev?.status === "pending") {
       onAnnounce(`Running the ${tool.name} tool`);
+    } else if (
+      tool.name === "subagent" &&
+      subagentSlotId(tool.details) !== null &&
+      subagentSlotId(prev?.details) === null
+    ) {
+      onAnnounce("Subagent session started — open it from the tool card");
     }
   }
   if (!before?.run && after?.run) {

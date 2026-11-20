@@ -144,6 +144,11 @@ export type LiveView = {
 
 export type ChatViewState = {
   conversation: { id: number };
+  /**
+   * When this session is a subagent session: the id of the session that
+   * launched it (the task-ownership edge). Absent for ordinary sessions.
+   */
+  parent?: number;
   /** Active window over the transcript: head marker then newest entries, oldest first. */
   entries: EntryView[];
   live?: LiveView;

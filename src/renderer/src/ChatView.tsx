@@ -65,11 +65,14 @@ function itemsFromEntries(entries: EntryView[]): ChatItem[] {
 export function ChatView({
   sessionId,
   providers,
-  announce
+  announce,
+  onOpenSession
 }: {
   sessionId: number | null;
   providers: ProviderInfo[];
   announce: (text: string) => void;
+  /** Open another session — the subagent tool card's "View subagent session". */
+  onOpenSession: (id: number) => void;
 }): React.JSX.Element {
   const chat: ChatState = useChat(sessionId);
   const [text, setText] = useState("");
@@ -162,9 +165,12 @@ export function ChatView({
   }, [modelRef, providers]);
 
   const liveTools = useMemo(() => {
-    const map = new Map<string, { output?: string; status: "pending" | "running" | "done" }>();
+    const map = new Map<
+      string,
+      { output?: string; status: "pending" | "running" | "done"; details?: unknown }
+    >();
     for (const tool of state?.live?.tools ?? []) {
-      map.set(tool.callId, { output: tool.output, status: tool.status });
+      map.set(tool.callId, { output: tool.output, status: tool.status, details: tool.details });
     }
     return map;
   }, [state?.live?.tools]);
@@ -233,19 +239,25 @@ export function ChatView({
           event.preventDefault();
           focusItem(items.length - 1);
           break;
-        case "Enter":
-          // toggle the focused message between its short summary and the full text
+        case "Enter": {
+          // Enter belongs to a focused control (a tool card's "View subagent
+          // session" button) — only outside a button does it toggle the
+          // focused message between its short summary and the full text.
+          if ((event.target as HTMLElement).tagName === "BUTTON") break;
           event.preventDefault();
           const id = items[idx]?.id;
           if (id !== undefined) toggleVerbose(id);
           break;
+        }
         case "r":
-        case "R":
+        case "R": {
           if (event.metaKey || event.ctrlKey || event.altKey) break;
+          if ((event.target as HTMLElement).tagName === "BUTTON") break;
           event.preventDefault();
           const rid = items[idx]?.id;
           if (rid !== undefined) toggleReasoning(rid);
           break;
+        }
       }
     },
     [focusItem, focusIndex, items, toggleVerbose, toggleReasoning]
@@ -325,6 +337,7 @@ export function ChatView({
   const modelOptions = providers.filter((p) => p.configured);
   const streamingMessage = state?.live?.generation?.message;
   const streamingText = streamingMessage ? contentText(streamingMessage.content) : "";
+  const parentId = state?.parent;
 
   return (
     <>
@@ -332,6 +345,16 @@ export function ChatView({
         <span className="title" aria-live="off">
           {state ? `session ${String(state.conversation.id).slice(0, 8)}` : "…"}
         </span>
+        {parentId !== undefined && (
+          <>
+            <span className="subagent-badge" title="This session was launched by the subagent tool in another session">
+              Subagent session
+            </span>
+            <button className="small" onClick={() => onOpenSession(parentId)}>
+              Back to parent session
+            </button>
+          </>
+        )}
         {state?.agent?.cwd && (
           <span className="cwd" title={state.agent.cwd}>
             {state.agent.cwd}
@@ -417,6 +440,7 @@ export function ChatView({
                 reasoning={reasoningIds.has(item.id)}
                 onToggleVerbose={toggleVerbose}
                 onToggleReasoning={toggleReasoning}
+                onOpenSession={onOpenSession}
               />
             ))}          </ul>
         </div>

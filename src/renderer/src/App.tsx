@@ -52,7 +52,12 @@ export function App(): React.JSX.Element {
       />
       <main className="main">
         {selectedId ? (
-          <ChatView sessionId={selectedId} providers={providers} announce={announce} />
+          <ChatView
+            sessionId={selectedId}
+            providers={providers}
+            announce={announce}
+            onOpenSession={setSelectedId}
+          />
         ) : (
           <div className="empty-state">
             <h2>Electrocode</h2>

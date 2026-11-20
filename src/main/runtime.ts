@@ -15,6 +15,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createWebTools } from "./web-tools.js";
+import { createSubagentExtension } from "./subagent.js";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   createProvider,
@@ -190,6 +191,7 @@ export class Runtime {
     this.registry.install(
       createWebTools({ provider: this.settings.webSearchProvider ?? undefined })
     );
+    this.registry.install(createSubagentExtension());
     // Inject each session's AGENTS.md (walked up from its working directory)
     // into the system prompt; re-read on every request, so edits are live.
     this.registry.install(createAgentsMdExtension());
@@ -304,6 +306,10 @@ export class Runtime {
     );
     const infos: SessionInfo[] = [];
     for (const record of items) {
+      // Subagent sessions are task-owned children: hidden here (a long run
+      // would bury the user under them) and opened from the tool card in
+      // the session that launched them.
+      if (record.owner) continue;
       const conversation = await this.harness.conversation(record.id, ctx);
       if (!conversation) continue;
       const [live, agent] = await Promise.all([
@@ -367,28 +373,35 @@ export class Runtime {
   }
 
   /**
-   * Delete a session for good: stop any watch, abort a running turn, then
-   * remove the conversation and its entries, tasks, submissions, and documents
-   * from the durable database.
+   * Delete a session for good: stop any watch, abort any running turn (and
+   * the subagent subtree — task-owned conversations live in the ownership
+   * scope, so aborting the parent tears its children down), then remove the
+   * conversation, its subagent children, and all of their entries, tasks,
+   * submissions, and documents from the durable database.
    */
   async deleteSession(id: number): Promise<void> {
     if (id === Number(ROOT_CONVERSATION_ID)) throw new Error("The root session cannot be deleted");
     if (this.watchedId === id) await this.closeWatch();
     let hadRun = false;
+    const childIds: number[] = [];
     try {
       const conversation = await this.harness.conversation(id as never, ctx);
       if (conversation) {
         const live = await this.harness.snapshot(LiveDoc, id as never, ctx);
-        if (live?.run !== undefined) {
-          hadRun = true;
-          await conversation.abort(ctx);
-        }
+        hadRun = live?.run !== undefined;
+        await conversation.abort(ctx);
+        const { items } = await this.harness.commit(
+          (tx) => tx.scanConversations({ ownerConversationId: id as never }, 200, undefined),
+          ctx
+        );
+        for (const child of items) childIds.push(Number(child.id));
       }
     } catch {
       /* already gone — still delete the rows */
     }
     // Give the scheduler a moment to settle the aborted run before its rows go.
     if (hadRun) await new Promise((resolve) => setTimeout(resolve, 500));
+    for (const childId of childIds) deleteConversationRows(sessionsDbPath(), childId);
     deleteConversationRows(sessionsDbPath(), id);
   }
 
@@ -732,6 +745,8 @@ export function viewToState(view: ConversationView): ChatViewState {
   const inbox = docs["pi.inbox"] as { queued?: unknown[] } | undefined;
   return {
     conversation: { id: Number(view.conversation.id) },
+    /** Set when this session is a subagent: the session that launched it. */
+    parent: view.conversation.owner ? Number(view.conversation.owner.conversationId) : undefined,
     entries: view.entries.map(toEntryView),
     live: live as ChatViewState["live"],
     inbox: inbox ? { queued: Array.isArray(inbox.queued) ? inbox.queued.length : 0 } : undefined,

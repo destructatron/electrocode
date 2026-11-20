@@ -42,21 +42,33 @@ function ExpandToggle({ shown, onToggle }: { shown: boolean; onToggle: () => voi
   );
 }
 
+/** The child session id a subagent call publishes through `details`. */
+function subagentSessionId(details: unknown): number | null {
+  const id = (details as { conversationId?: unknown } | undefined)?.conversationId;
+  return typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null;
+}
+
 function ToolCard({
   block,
   result,
   liveOutput,
-  liveStatus
+  liveStatus,
+  liveDetails,
+  onOpenSession
 }: {
   block: Extract<Block, { type: "toolCall" }>;
   result?: EntryView;
   liveOutput?: string;
   liveStatus?: "pending" | "running" | "done";
+  liveDetails?: unknown;
+  onOpenSession: (id: number) => void;
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const info = result ? toolResultInfo(result) : null;
   const status = liveStatus ?? (result ? "done" : "pending");
   const error = Boolean(info?.isError);
+  const subagentId =
+    block.name === "subagent" ? subagentSessionId(liveDetails ?? info?.details) : null;
 
   const body =
     info?.text ??
@@ -96,6 +108,13 @@ function ToolCard({
         </span>
       </div>
       {(body || open) && <div className="tool-card-body">{body ?? ""}</div>}
+      {subagentId !== null && (
+        <div className="tool-card-actions">
+          <button className="small" onClick={() => onOpenSession(subagentId)}>
+            View subagent session
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -106,10 +125,12 @@ export function MessageItem({
   verbose,
   reasoning,
   onToggleVerbose,
-  onToggleReasoning
+  onToggleReasoning,
+  onOpenSession
 }: {
   item: ChatItem;
-  liveTools: Map<string, { output?: string; status: "pending" | "running" | "done" }>;
+  liveTools: Map<string, { output?: string; status: "pending" | "running" | "done"; details?: unknown }>;
+  onOpenSession: (id: number) => void;
 } & MessageViewState): React.JSX.Element {
   if (item.kind === "divider") {
     return (
@@ -174,6 +195,7 @@ export function MessageItem({
       reasoning={reasoning}
       onToggleVerbose={onToggleVerbose}
       onToggleReasoning={onToggleReasoning}
+      onOpenSession={onOpenSession}
     />
   );
 }
@@ -184,10 +206,12 @@ function AssistantMessage({
   verbose,
   reasoning,
   onToggleVerbose,
-  onToggleReasoning
+  onToggleReasoning,
+  onOpenSession
 }: {
   item: Extract<ChatItem, { kind: "assistant" }>;
-  liveTools: Map<string, { output?: string; status: "pending" | "running" | "done" }>;
+  liveTools: Map<string, { output?: string; status: "pending" | "running" | "done"; details?: unknown }>;
+  onOpenSession: (id: number) => void;
 } & MessageViewState): React.JSX.Element {
   const blocks = assistantBlocks(item.entry);
   const texts = blocks.filter((b) => b.type === "text");
@@ -269,6 +293,8 @@ function AssistantMessage({
                 result={result}
                 liveOutput={live?.output}
                 liveStatus={live?.status}
+                liveDetails={live?.details}
+                onOpenSession={onOpenSession}
               />
             );
           })}
