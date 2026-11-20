@@ -1,0 +1,246 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repository.
+
+## What this is
+
+**Electrocode** is a graphical coding harness for AI: an Electron + React +
+TypeScript desktop app on top of `@earendil-works/pi-durable` (the durable
+agent runtime from the team behind the [Pi coding agent](https://pi.dev)).
+Every model turn, tool call, and message is committed to a local SQLite
+database (`pi-durable` storage) before it is shown, so sessions survive
+crashes.
+
+## Commands
+
+```bash
+npm install
+npm run dev            # electron-vite dev with HMR
+npm run build          # production bundles -> out/{main,preload,renderer}
+npm start              # run the built app (electron-vite preview)
+npm run typecheck      # tsc --noEmit for both tsconfigs (node + web)
+npm test               # builds, then runs the full vitest suite
+npm run test:watch     # vitest watch mode (no rebuild per run)
+```
+
+`npm test` has a `pretest` that rebuilds the app — the UI tests drive the
+*built* bundle, so always rebuild after renderer changes.
+
+## Layout
+
+```
+src/main/        Electron main process
+  index.ts         bootstrap, IPC registration, login relay
+  runtime.ts       Runtime: pi-durable Harness, sessions, chat, providers
+  pi-config.ts     reads ~/.pi/agent/{models.json,auth.json}, LayeredCredentialStore
+  db.ts            raw-SQL session deletion (electron-free module)
+  agents-md.ts     AGENTS.md discovery + system-prompt section (electron-free)
+  settings.ts      app-wide defaults: load/save/normalize settings.json (electron-free)
+  provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins)
+  models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
+  web-tools.ts     web_search + web_fetch tools; pluggable WebSearchProvider
+                   registry (duckduckgo default), HTML→text, truncation (electron-free)
+src/preload/     contextBridge -> window.electrocode (the ElectronApi)
+src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
+                 SettingsPanel (defaults + providers, incl. the login dialog),
+                 providers-bus.ts (shared provider list: every useProviders()
+                 subscriber sees one list, so a settings refresh updates the
+                 session model menu without a restart)
+src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
+test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
+                   web-tools, provider-build, models-store), integration (runtime, model), CDP UI (app-ui)
+test/helpers/    cdp.mjs (launch built app + CDP, seeds app state), pi.mjs
+                 (same provider registry as the app, saved default model)
+```
+
+Add a new IPC capability by touching all four: channel in `shared/ipc.ts`,
+method in `shared/api.ts` (ElectronApi), implementation in `preload/index.ts`
+and `main/index.ts`. The renderer only ever talks to the app through
+`window.electrocode` — no direct Electron APIs in renderer code.
+
+## pi-durable: things that bite
+
+- **IDs are branded numbers**, not strings. Over IPC and in the UI, session
+  and entry IDs are plain `number`.
+- **WatchHandle**: `watch.value` is a synchronous property; `watch.start(fn)`
+  is not awaited; `watch.closed` is a `Promise<WatchEnd>`; stop with
+  `await watch.stop()`. The Runtime keeps exactly one active watch
+  (`watchedId`) and closes it before opening another.
+- **Conversation scans** go through a commit:
+  `harness.commit(tx => tx.scanConversations({}, limit, undefined), ctx)`.
+- **There is no conversation-delete API** (transcripts are an append-only
+  log). Deletion is raw SQL in `src/main/db.ts` on a *second* WAL connection,
+  and `Runtime.deleteSession` must first close the watch and abort any
+  running turn. `db.ts` must stay free of Electron imports (unit-tested in
+  plain Node). `ROOT_CONVERSATION_ID` (1) is reserved — never deletable.
+- **`node:sqlite` works in Electron**, but `DatabaseSync.exec(sql)` accepts
+  no bound parameters — use `db.prepare(sql).run(...params)` for anything
+  parameterized.
+- **pi's own config is read-only**: `~/.pi/agent/models.json` contributes
+  providers, `auth.json` a credential fallback. App credentials
+  (`credentials.json`, mode 0600) win. Never write to pi's files. Tests set
+  `PI_CONFIG_DIR` to point `pi-config.ts` at fixtures.
+- **AGENTS.md** flows in as a registry extension section
+  (`agents-md.ts` → `createAgentsMdExtension()`): installed once in
+  `Runtime.init`, selected by default for every conversation, and rendered on
+  each request preparation from `input.agent.cwd` — so directory picks and file
+  edits apply without reconfiguration. The user-global
+  `~/.agents/AGENTS.md` (`globalAgentsMdPath()`, overridable via
+  `ELECTROCODE_AGENTS_DIR` for tests) is labelled `## Global AGENTS.md —` and is
+  presented **first** (general context before specific); project files (walk-up,
+  closest first) follow as `## Project AGENTS.md — <path>`. The global applies
+  even when a session has no working directory. `detectAgentsMd(cwd)`
+  is the electron-free source for the header badge, exposed over IPC as
+  `agentsMd.status` (a `project[]`/`global|null` status → the UI shows
+  project / global / both / none). `renderAgentsMd` is its render path; keep
+  the two in sync. Rendered sections land in `pi.system` entries as
+  `model[0].sections[key]` (the UI shows them as
+  “System prompt updated” dividers).
+- **Custom-provider model refresh** (`provider-build.ts`): the fetch URL is
+  `${normalizedBase}/models` — `new URL("/models", base)` treats the path as
+  absolute and silently drops the `/v1` prefix (shipped bug: refresh 404'd and
+  the UI sat at 0 models). `models.refresh()` returns per-provider
+  `errors` — surface them (Settings → Refresh button shows them; main also
+  logs them), never swallow. And a **keyless** provider's `auth.apiKey.resolve`
+  must return `{ auth: {} }`, not `undefined`: `undefined` means “not
+  configured”, which makes `models.refresh()` skip the provider silently and
+  blocks its chat.
+- **Fetched model lists need a persistent `ModelsStore`** — `builtinModels`
+  defaults to an in-memory store, so a dynamic provider's models would vanish
+  on restart (empty model menu). The app passes `createFileModelsStore`
+  (`models-store.ts` → `model-catalog.json`) and `Runtime.init` runs
+  `models.refresh({ allowNetwork: false })` after registering providers: that
+  restores the cached lists into the in-memory registry with **no network**,
+  so the menu is populated at startup. Removing a custom provider also
+  `modelsStore.delete(id)`s its stale cache.
+- `builtinModels` comes from `@earendil-works/pi-ai/providers/all`;
+  `BackgroundContext` from `@earendil-works/chord/context`.
+
+## Accessibility contract (do not break)
+
+The screen and the accessibility tree must always show the *same* state:
+
+- A message's accessible name is a **short summary** (head of text,
+  word-boundary-aware truncation, 400-char cap). **Enter** on the focused
+  message toggles summary ↔ full text; **r** toggles the reasoning trace —
+  the two are independent and each is mirrored on screen and in the name.
+- **Navigation is ↑/↓ plus Home/End** (first/last message) in both lists.
+  The keydown handlers derive the focused item from `document.activeElement`
+  (not `focusin` state) so they work in unfocused/CDP windows — the UI test
+  drives real DOM focus + keydown the same way. The lists' accessible names
+  are static and advertise the keys (e.g. `Messages (arrow keys to navigate,
+  Home and End for first and last, …)`); a UI test asserts the exact string,
+  so keep label and handler in sync.
+- **Collapsed (hidden) thinking is never exposed** — not in `aria-label`,
+  not in the live region. `assistantSummary(entry, visibleThinking, maxText)`
+  in `renderer/src/announce.ts` is the single source for both; keep it that
+  way.
+- **A failed turn is an assistant entry, and must read like one**: pi commits a
+  provider failure as a `pi.assistant` entry carrying `stopReason: "error" |
+  "aborted"` and `errorMessage` with no answer text — a blank bubble that
+  announces "Assistant responded" is a swallowed error. `assistantFailure()` +
+  `assistantFailureText()` are the single wording source for the
+  `.assistant-error` card in `MessageItem`, `assistantSummary`, and the live
+  region. `runFailureReason()` words the live `runFailure.reason` code for the
+  run-failure card and the live region; unknown codes read through verbatim so a
+  new runtime reason is never blank.
+- **Markdown bubbles** (`renderer/src/Markdown.tsx`): message text is
+  GitHub-flavoured markdown rendered by `react-markdown` + `remark-gfm`. Raw
+  HTML in model output is never executed (shown as literal text); links open
+  in a new, isolated tab. The accessible name mirrors the **rendered** text,
+  not the source: `renderedMarkdownText()` (`markdown-text.ts`) converts the
+  source to what the screen shows (link text, no markers), and *both* the
+  visible summary and the name truncate on the rendered length — so the
+  screen and the name never disagree about where a summary ends. Never run
+  thinking or tool output through it (those screens show the raw text).
+- **Accessible names must stay static.** Never put a dynamic count or any
+  per-update value in an `aria-label` (e.g. “Messages (N items, …)”) — screen
+  readers announce *name changes*, so a label that changes on every new
+  message is read out right on top of the live region's announcement of that
+  message, and gets cut off mid-sentence. (Shipped once: VoiceOver said
+  “Messages” and was interrupted.)
+- The list keydown handlers derive the focused item from
+  `document.activeElement`, **not** from `focusin` state — `focusin` does not
+  fire in unfocused/background/CDP windows, and the UI tests rely on that.
+- **Never pair a controlled `<details open={state}>` with an `onToggle` that
+  flips the state** — the native toggle event feeds the state, the state
+  feeds the attribute, and the DOM ping-pongs open/closed at event rate
+  (this bug shipped once; it made UI tests flaky in a phase-dependent way).
+  Control `open` from state only; intercept the summary click instead.
+- **Live region** (`live-region.ts`): the bus carries *events* (push | clear),
+  and the component resets on clear. Clears fire when a session is **opened**,
+  never on the way out: the delete handler pushes “Session N deleted” in an
+  async continuation, and React commits the `selectedId=null` change *after*
+  that push, so clearing there would wipe the announcement. Regression this
+  prevents: a deletion re-announced next to the new session's “Assistant is
+  working”. Screen readers read the region directly — there is no separate
+  spoken-audio path to keep in sync.
+
+## Testing
+
+- **Serial by design**: `fileParallelism: false` in `vitest.config.ts` —
+  live tests share one small local inference server (the `omlx` provider
+  from `~/.pi/agent/models.json`). Keep it that way if you add live tests.
+- Live-model tests skip automatically when the app has no saved default
+  model (`savedDefaultModel()` in `test/helpers/pi.mjs` reads the real
+  `settings.json`).
+- **Interrupted UI runs leave a detached test app behind.** `launchApp`
+  spawns the child detached, so killing vitest does not kill it; it keeps
+  holding CDP port 9311, and the next run's probe would silently drive the
+  zombie (old build, stale state). `launchApp` now fails fast when the port
+  is already serving — clean up with
+  `pkill -f "remote-debugging-port=9311"` and re-run.
+- **Model output is non-deterministic.** Assert on deterministic surfaces:
+  the user prompt (deliberately >200 chars so it summarizes), DOM structure,
+  aria-label invariants. The UI test retries the model run 3× because the
+  inference server occasionally fails a run (the UI then shows a run-failure
+  card).
+- `test/app-ui.test.mjs` launches the **built** app over CDP on port 9311 in
+  a **temp `--user-data-dir`** (`test/helpers/cdp.mjs`), drives the real React
+  UI, and collects `console.error`/exceptions. Never point tests at the real
+  `~/Library/Application Support/electrocode` profile; tests clean up the
+  sessions they create via the API. Anything that runs in main and re-points
+  `app.getPath("userData")` (e.g. the dev/packaged profile pin in
+  `index.ts`) MUST skip when `--user-data-dir` is in `process.argv` — an
+  unconditional `setPath` silently overrides the flag and lets the tests'
+  intentional settings changes land in the developer's real profile (this
+  shipped once: it rewrote the saved default model).
+- Suites take minutes (real model calls). `testTimeout: 300s`,
+  `hookTimeout: 180s` are intentional — don't lower them to fix a slow test.
+- Before shipping UI changes, run `test/app-ui.test.mjs` more than once:
+  phase/timing bugs (see the `<details>` above) only show up inconsistently.
+
+## Conventions
+
+- Strict TypeScript, ESM throughout; relative imports use the `.js`
+  extension. `tsconfig.node.json` covers main/preload/shared,
+  `tsconfig.web.json` covers the renderer.
+- No `any` leaks across the IPC boundary: shared wire types live in
+  `src/shared/ipc.ts`.
+- App state lives in `~/Library/Application Support/electrocode/`
+  (`electrocode.sqlite`, `credentials.json`, `providers.json`, `settings.json` —
+  the default model + thinking level applied to new sessions; `model-catalog.json`
+  caches fetched model lists). The path is
+  pinned in `src/main/index.ts` to `appData/electrocode` so dev and packaged
+  builds share one profile (the packaged productName would otherwise give a
+  separate `Electrocode` dir on case-sensitive volumes and Linux); the pin is
+  skipped when `--user-data-dir` is passed. Packaging is electron-builder
+  (config in `package.json` "build"): `npm run package:mac|win|linux`,
+  icon from `build/icon.png` (`npm run icon`), packaged-app smoke test in
+  `scripts/smoke-packaged.mjs`. Defaults are applied at **session creation**
+  in `Runtime.createSession`; per-session changes (chat header) override them
+  afterwards. Don't make the renderer own the defaults — main is the single
+  source of truth.
+- **Web search is provider-pluggable, not DuckDuckGo.** `web-tools.ts` exposes
+  a `WebSearchProvider` registry (`registerWebSearchProvider` / `createWebSearchProvider`);
+  DuckDuckGo is registered as the default because it needs no key. To add a
+  keyed service (Tavily, Firecrawl, …): register a factory in `web-tools.ts`,
+  and select it through `settings.webSearchProvider` (validated against the
+  registry in `normalizeSettings`, so unknown ids fall back to the default).
+  Never hardcode a provider inside the `web_search` tool — it only calls
+  `provider.search()`. `web_fetch` stays a local HTTP fetch, provider-agnostic.
+- Don't leave `console.log`/debug scaffolding in; error paths use
+  `console.error` with an `[electrocode]` prefix in main.
+- The `read`/`write`/`edit`/`bash` coding tools come from
+  `@earendil-works/pi-durable/tools` (`createCodingTools`), run in the
+  per-session working directory — don't reinvent them.

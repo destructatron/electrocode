@@ -1,0 +1,164 @@
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { join } from "node:path";
+import { ipc, type CustomProviderPatch } from "@shared/ipc.js";
+import { Runtime } from "./runtime.js";
+
+// Pin the app's data directory. Electron's default userData is derived from
+// the *packaged* productName ("Electrocode"), while the dev build uses the
+// package name ("electrocode") — without this, the dev and installed apps
+// would keep separate profiles (saved settings, credentials, sessions). Pin
+// to appData/electrocode so both share one profile, and so
+// test/helpers/pi.mjs can locate it without Electron.
+//
+// MUST NOT run when --user-data-dir was passed: the UI tests launch the
+// built app in a throwaway profile that way, and setPath would silently
+// re-point them at the real profile and let their (intentional) settings
+// changes land there.
+if (!process.argv.some((arg) => arg.startsWith("--user-data-dir"))) {
+  app.setPath("userData", join(app.getPath("appData"), "electrocode"));
+}
+
+let win: BrowserWindow | null = null;
+let runtime: Runtime;
+
+function createWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 760,
+    minHeight: 480,
+    title: "Electrocode",
+    backgroundColor: "#0f1115",
+    webPreferences: {
+      preload: join(__dirname, "../preload/index.mjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  if (!app.isPackaged && process.argv.includes("--devtools")) {
+    window.webContents.openDevTools({ mode: "detach" });
+  }
+  window.loadFile(join(__dirname, "../renderer/index.html"));
+  return window;
+}
+
+function sendToWindow(channel: string, ...args: unknown[]): void {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+export function registerIpc(): void {
+  // ── sessions ──────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.sessionsList, () => runtime.listSessions());
+  ipcMain.handle(ipc.sessionsCreate, (_e, options) => runtime.createSession(options ?? {}));
+  ipcMain.handle(ipc.sessionsDelete, (_e, id) => runtime.deleteSession(Number(id)));
+
+  // ── chat ──────────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.chatOpen, async (_e, conversationId: number) => {
+    return runtime.openSession(conversationId);
+  });
+  ipcMain.handle(ipc.chatClose, () => runtime.closeWatch());
+  ipcMain.handle(ipc.chatEntries, (_e, conversationId: number, cursor: unknown) =>
+    runtime.entries(conversationId, cursor)
+  );
+  ipcMain.handle(ipc.chatSend, (_e, conversationId: number, text: string, whenBusy?: "steer" | "followUp") =>
+    runtime.send(conversationId, text, whenBusy)
+  );
+  ipcMain.handle(ipc.chatStop, (_e, conversationId: number) => runtime.stop(conversationId));
+  ipcMain.handle(ipc.chatReset, (_e, conversationId: number, handoff?: string) =>
+    runtime.reset(conversationId, handoff)
+  );
+  ipcMain.handle(ipc.chatConfigure, (_e, conversationId: number, change) =>
+    runtime.configure(conversationId, change)
+  );
+
+  // ── providers ─────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.providersList, () => runtime.listProviders());
+  ipcMain.handle(ipc.providersRefresh, () => runtime.refreshProviders());
+  ipcMain.handle(ipc.providersSetKey, (_e, providerId: string, key: string) =>
+    runtime.setProviderKey(providerId, key)
+  );
+  ipcMain.handle(ipc.providersLogout, (_e, providerId: string) => runtime.logoutProvider(providerId));
+  ipcMain.handle(ipc.providersLoginStart, (_e, providerId: string, type: "api_key" | "oauth") =>
+    runtime.login(providerId, type)
+  );
+  ipcMain.on(ipc.providersLoginAnswer, (_e, promptId: string, value: string) =>
+    runtime.loginAnswer(promptId, value)
+  );
+  ipcMain.on(ipc.providersLoginCancel, () => runtime.cancelLogin());
+  ipcMain.handle(ipc.providersCustomAdd, (_e, input) => runtime.addCustomProvider(input));
+  ipcMain.handle(ipc.providersCustomRemove, (_e, id: string) => runtime.removeCustomProvider(id));
+  ipcMain.handle(
+    ipc.providersCustomPatch,
+    (_e, id: string, patch: CustomProviderPatch) => runtime.patchCustomProvider(id, patch)
+  );
+
+  // ── settings ───────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.settingsGet, () => runtime.getSettings());
+  ipcMain.handle(ipc.settingsSet, (_e, patch) => runtime.setSettings((patch ?? {}) as never));
+
+  // ── agents.md ───────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.agentsMdStatus, (_e, cwd) =>
+    runtime.agentsMdStatus(typeof cwd === "string" ? cwd : null)
+  );
+
+  // ── dialogs ───────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.dialogPickDir, async () => {
+    if (!win) return null;
+    const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+    return result.canceled ? null : result.filePaths[0];
+  });
+}
+
+export function attachChatSink(): void {
+  runtime.onChatUpdate((state) => {
+    sendToWindow(ipc.chatWatchEvent, state);
+  });
+  runtime.onLoginEvent((event) => {
+    sendToWindow(ipc.providersLoginEvent, event);
+  });
+}
+
+export async function bootstrap(): Promise<void> {
+  runtime = new Runtime();
+  await runtime.init();
+  registerIpc();
+  attachChatSink();
+
+  win = createWindow();
+  win.on("closed", () => {
+    win = null;
+  });
+
+  app.on("second-instance", () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  app.on("before-quit", async () => {
+    try {
+      await runtime.close();
+    } catch (error) {
+      console.error("[electrocode] shutdown failed", error);
+    }
+  });
+}
+
+app.whenReady().then(async () => {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  try {
+    await bootstrap();
+  } catch (error) {
+    console.error("[electrocode] failed to start", error);
+    app.quit();
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});

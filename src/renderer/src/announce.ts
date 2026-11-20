@@ -1,0 +1,229 @@
+import type { EntryView, EntryModelMessage, LiveView } from "@shared/ipc.js";
+import { renderedMarkdownText } from "./markdown-text.js";
+
+/** Extract plain text from a user/assistant content value (string or blocks). */
+export function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === "string") return block;
+        if (block && typeof block === "object") {
+          const b = block as Record<string, unknown>;
+          if (b.type === "text" && typeof b.text === "string") return b.text;
+          if (b.type === "toolCall") return "";
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+export function userText(entry: EntryView): string {
+  const message = entry.model?.[0] as EntryModelMessage | undefined;
+  return contentText((message as { content?: unknown } | undefined)?.content ?? "");
+}
+
+export type Block =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "toolCall"; id: string; name: string; arguments: unknown };
+
+export function assistantBlocks(entry: EntryView): Block[] {
+  const message = entry.model?.[0] as EntryModelMessage | undefined;
+  const content = (message as { content?: unknown } | undefined)?.content;
+  if (!Array.isArray(content)) return [{ type: "text", text: contentText(content) }];
+  const blocks: Block[] = [];
+  for (const raw of content) {
+    if (!raw || typeof raw !== "object") continue;
+    const b = raw as Record<string, unknown>;
+    if (b.type === "text" && typeof b.text === "string") blocks.push({ type: "text", text: b.text });
+    else if (b.type === "thinking" && typeof b.thinking === "string")
+      blocks.push({ type: "thinking", text: b.thinking });
+    else if (b.type === "toolCall")
+      blocks.push({
+        type: "toolCall",
+        id: String(b.id ?? ""),
+        name: String(b.name ?? "tool"),
+        arguments: b.arguments ?? b.args ?? {}
+      });
+  }
+  return blocks;
+}
+
+export type AssistantFailure = { detail: string; aborted: boolean };
+
+/**
+ * Why an assistant response ended badly. Providers report failures on the
+ * assistant message itself (`errorMessage`, or a stop reason of `error` /
+ * `aborted` with no message), so the transcript carries them and the UI has
+ * to show them — otherwise a failed turn is an empty bubble that reads as a
+ * normal "Assistant responded".
+ */
+export function assistantFailure(entry: EntryView): AssistantFailure | null {
+  const message = (entry.model?.[0] ?? {}) as Record<string, unknown>;
+  const stopReason = typeof message.stopReason === "string" ? message.stopReason : "";
+  const detail =
+    typeof message.errorMessage === "string" ? message.errorMessage.replace(/\s+/g, " ").trim() : "";
+  if (detail) return { detail, aborted: stopReason === "aborted" };
+  if (stopReason === "error" || stopReason === "aborted") {
+    return { detail: "", aborted: stopReason === "aborted" };
+  }
+  return null;
+}
+
+/**
+ * How a failure reads — the single source for both the on-screen card and the
+ * accessible name, so the two never word it differently.
+ */
+export function assistantFailureText(failure: AssistantFailure, maxText = 400): string {
+  const detail = truncate(failure.detail, maxText);
+  if (failure.aborted) return detail ? `Answer stopped: ${detail}` : "Answer stopped before it finished";
+  return detail ? `Provider error: ${detail}` : "Provider error: no message from the model";
+}
+
+export function toolResultInfo(entry: EntryView): {
+  toolName: string;
+  isError: boolean;
+  text: string;
+  details: unknown;
+} {
+  const message = entry.model?.[0] as EntryModelMessage | undefined;
+  const m = (message ?? {}) as Record<string, unknown>;
+  return {
+    toolName: String(m.toolName ?? "tool"),
+    isError: Boolean(m.isError),
+    text: contentText(m.content),
+    details: (entry.data as Record<string, unknown> | undefined)?.details
+  };
+}
+
+function wordCut(text: string): string {
+  // Don't cut a word in half: back up to the last space if there is one.
+  const at = text.lastIndexOf(" ");
+  return at > Math.floor(text.length / 2) ? text.slice(0, at) : text;
+}
+
+export function truncate(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${wordCut(flat.slice(0, max))}…` : flat;
+}
+
+/**
+ * Summary of an assistant entry. `visibleThinking` is the thinking text that
+ * is currently expanded in the UI; only *visible* thinking is included, so
+ * the accessible name never exposes content the screen isn't showing.
+ * `maxText` caps the answer text — pass Number.POSITIVE_INFINITY for the
+ * full (un-truncated) text used when the user toggles verbose reading.
+ */
+export function assistantSummary(entry: EntryView, visibleThinking = "", maxText = 400): string {
+  const blocks = assistantBlocks(entry);
+  const calls = blocks.filter((b) => b.type === "toolCall");
+  // The screen shows rendered markdown, so the name mirrors the rendered
+  // text (link text, no markers) — not the markdown source.
+  const text = blocks
+    .filter((b) => b.type === "text")
+    .map((b) => renderedMarkdownText(b.text))
+    .join("\n")
+    .trim();
+  const thinking = visibleThinking.trim();
+  // The reasoning trace is included in full: when it is toggled on, the UI
+  // shows the entire trace, so the accessible name does too.
+  const prefix = thinking ? `Thinking: ${thinking.replace(/[.!?]+$/, "")}. ` : "";
+  const failure = assistantFailure(entry);
+  const answer = text ? `Assistant: ${truncate(text, maxText)}` : "";
+  const callPhrase =
+    calls.length === 0
+      ? ""
+      : calls.length === 1
+        ? `the ${calls[0].name} tool`
+        : `${calls.length} tools: ${calls.map((c) => c.name).join(", ")}`;
+  const callsPart = callPhrase
+    ? answer
+      ? `Then calls ${callPhrase}`
+      : `Assistant calls ${callPhrase}`
+    : "";
+  const failurePart = failure ? assistantFailureText(failure, maxText) : "";
+  const parts = [answer, callsPart, failurePart].filter(Boolean);
+  return parts.length ? `${prefix}${parts.join(". ")}` : prefix ? prefix.trimEnd() : "Assistant responded";
+}
+
+/** Human summary of a new entry, for the live region. */
+export function announceEntry(entry: EntryView): string {
+  switch (entry.kind) {
+    case "pi.user": {
+      // Rendered text, like the screen: no markdown syntax in the name.
+      const text = renderedMarkdownText(userText(entry));
+      return text ? `You: ${truncate(text, 200)}` : "You sent a message";
+    }
+    // New entries render with thinking collapsed, so the summary excludes
+    // hidden thinking content (MessageItem adds it back when expanded).
+    case "pi.assistant":
+      return assistantSummary(entry);
+    case "pi.tool-result": {
+      const info = toolResultInfo(entry);
+      if (info.isError) return `The ${info.toolName} tool failed: ${truncate(info.text, 200)}`;
+      // The tool card shows its output, so the announcement includes a snippet.
+      return info.text
+        ? `The ${info.toolName} tool returned: ${truncate(info.text, 150)}`
+        : `The ${info.toolName} tool finished`;
+    }
+    case "pi.compaction":
+      return "Earlier conversation was summarized";
+    case "pi.reset":
+      return "Context was reset";
+    default:
+      return "";
+  }
+}
+
+/**
+ * Human wording for a run failure reason code. Unknown codes read through
+ * verbatim so a new runtime reason is never hidden behind a blank.
+ */
+export function runFailureReason(reason: string): string {
+  switch (reason) {
+    case "model_error":
+      return "the model returned an error";
+    case "no_model":
+      return "no model was available";
+    case "aborted":
+      return "the run was stopped";
+    case "restart_limit":
+      return "the run hit its restart limit";
+    default:
+      return reason;
+  }
+}
+
+/** What changed in live state that deserves an announcement. */
+export function announceLiveDelta(
+  before: LiveView | undefined,
+  after: LiveView | undefined,
+  onAnnounce: (text: string) => void
+): void {
+  const beforeTools = new Map((before?.tools ?? []).map((t) => [t.callId, t.status]));
+  for (const tool of after?.tools ?? []) {
+    const prev = beforeTools.get(tool.callId);
+    if (tool.status === "running" && prev === "pending") {
+      onAnnounce(`Running the ${tool.name} tool`);
+    }
+  }
+  if (!before?.run && after?.run) {
+    onAnnounce("The assistant is working");
+  }
+  if (before?.run && !after?.run) {
+    onAnnounce("The assistant finished working");
+  }
+  const beforeFailure = before?.runFailure?.reason;
+  const afterFailure = after?.runFailure?.reason;
+  if (afterFailure && afterFailure !== beforeFailure) {
+    onAnnounce(
+      `The run ended without an answer: ${runFailureReason(afterFailure)}${
+        after.runFailure?.detail ? ` — ${truncate(after.runFailure.detail, 200)}` : ""
+      }`
+    );
+  }
+}
