@@ -11,7 +11,7 @@ import { contentText, runFailureReason } from "./announce.js";
 import { useChat, type ChatState } from "./hooks.js";
 import { MessageItem, type ChatItem } from "./MessageItem.js";
 import type { AgentsMdStatus } from "@shared/ipc.js";
-import type { ChatViewState, EntryView, ModelRef, ProviderInfo } from "@shared/ipc.js";
+import type { ChatViewState, EntryView, ModelRef, ProviderInfo, SkillsStatus } from "@shared/ipc.js";
 
 function itemsFromEntries(entries: EntryView[]): ChatItem[] {
   const results = new Map<string, EntryView>();
@@ -116,13 +116,20 @@ export function ChatView({
 
   // Which AGENTS.md are in effect for this session. Even with no working
   // directory picked yet, the user-global ~/.agents/AGENTS.md still applies,
-  // so query with the cwd (or null) rather than skipping.
+  // so query with the cwd (or null) rather than skipping. Skills follow the
+  // same lookup: their status feeds the badge (count + parse failures).
   const [agentsMd, setAgentsMd] = useState<AgentsMdStatus | null>(null);
+  const [skills, setSkills] = useState<SkillsStatus | null>(null);
   const cwd = state?.agent?.cwd;
   useEffect(() => {
     let disposed = false;
     void api.agentsMd.status(cwd ?? null).then((status) => {
       if (!disposed) setAgentsMd(status);
+    }).catch((error) => {
+      console.error(error);
+    });
+    void api.skills.status(cwd ?? null).then((status) => {
+      if (!disposed) setSkills(status);
     }).catch((error) => {
       console.error(error);
     });
@@ -361,6 +368,22 @@ export function ChatView({
           </span>
         )}
         {agentsMd && <span className="agents-md" title={agentsMdBadge.title}>{agentsMdBadge.label}</span>}
+        {skills && (
+          <span
+            className="skills-badge"
+            title={
+              skills.failed.length > 0
+                ? `Advertised skills: ${skills.count}. Failed to parse:\n${skills.failed
+                    .map((f) => `${f.dir}: ${f.reason}`)
+                    .join("\n")}`
+                : `Advertised skills: ${skills.count}`
+            }
+          >
+            {skills.failed.length > 0
+              ? `Skills: ${skills.count} (${skills.failed.length} failed)`
+              : `Skills: ${skills.count}`}
+          </span>
+        )}
         <button className="small" onClick={pickDir} title="Choose the working directory">
           Folder…
         </button>

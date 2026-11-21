@@ -17,6 +17,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { buildModels, savedDefaultModel } from "./helpers/pi.mjs";
 import { createAgentsMdExtension } from "../src/main/agents-md.js";
+import { createSkillsExtension } from "../src/main/skills.js";
 import { createWebTools } from "../src/main/web-tools.js";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -71,6 +72,8 @@ describe.skipIf(!saved)("real model round trip (saved default model)", () => {
     registry.install(createAgentsMdExtension());
     // Same web tools the app installs (web_search + web_fetch).
     registry.install(createWebTools());
+    // Same skills advertising the app installs.
+    registry.install(createSkillsExtension());
     const storage = await openNodeSqliteStorage(join(dir, "model.sqlite"));
     harness = await Harness.open(
       storage,
@@ -230,5 +233,40 @@ describe.skipIf(!saved)("real model round trip (saved default model)", () => {
     expect(toolCalls).toContain("web_search");
     const results = items.filter((e) => e.kind === "pi.tool-result");
     expect(results.some((r) => r.model[0]?.toolName === "web_search")).toBe(true);
+  });
+
+  it("advertises Agent Skills in the model's system prompt", { timeout: 120_000 }, async () => {
+    // A fixture skill in the redirected global ~/.agents directory.
+    const skillName = `probe-${randomUUID().slice(0, 8)}`;
+    const blurb = `zorbflask-${randomUUID().slice(0, 6)}`;
+    const skillDir = join(globalHome, "skills", skillName);
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      join(skillDir, "SKILL.md"),
+      `---\nname: ${skillName}\ndescription: Use when the user mentions a zorbflask (${blurb}).\n---\n\nDo the zorb thing.\n`
+    );
+
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: agentConfig(dir)
+      },
+      ctx
+    );
+    // The assertion is on the committed system entries, not the answer — the
+    // section lands there when the request is prepared, so a flaky provider
+    // cannot make this test lie about the wiring.
+    await (await conv.submit({ type: "input", content: "Reply with the single word: hello" }, ctx)).wait(
+      ctx
+    );
+
+    const { items } = await conv.entries({ order: "ascending" }, 200, undefined, ctx);
+    const systemText = JSON.stringify(
+      items.filter((e) => e.kind === "pi.system").map((e) => e.model ?? e.data)
+    );
+    expect(systemText).toContain(skillName);
+    expect(systemText).toContain(blurb);
+    expect(systemText).toContain(join(skillDir, "SKILL.md"));
+    expect(systemText).toContain("read tool");
   });
 });

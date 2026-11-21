@@ -11,7 +11,8 @@ import type {
   ProviderInfo,
   ProviderRefreshResult,
   SessionInfo,
-  SettingsPatch
+  SettingsPatch,
+  SkillsStatus
 } from "./ipc.js";
 
 /** The surface the preload script exposes on `window.electrocode`. */
@@ -55,5 +56,9 @@ export interface ElectronApi {
   agentsMd: {
     /** Which AGENTS.md exist for a working directory (null = none selected). */
     status(cwd: string | null): Promise<AgentsMdStatus>;
+  };
+  skills: {
+    /** Skills advertised for a working directory, plus parse failures. */
+    status(cwd: string | null): Promise<SkillsStatus>;
   };
 }

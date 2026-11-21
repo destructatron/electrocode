@@ -40,6 +40,12 @@ src/main/        Electron main process
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
   web-tools.ts     web_search + web_fetch tools; pluggable WebSearchProvider
                    registry (duckduckgo default), HTML→text, truncation (electron-free)
+  subagent.ts      the subagent tool: task-owned child conversations, follow-ups
+                   by session id (pi-durable's "Abort and Subagents" pattern)
+                   (electron-free)
+  skills.ts        Agent Skills discovery (.agents/skills) + advertised "skills"
+                   system-prompt section; parse failures surface via the
+                   skills.status IPC → the header badge (electron-free)
 src/preload/     contextBridge -> window.electrocode (the ElectronApi)
 src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
                  SettingsPanel (defaults + providers, incl. the login dialog),
@@ -48,7 +54,8 @@ src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
                  session model menu without a restart)
 src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
 test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
-                   web-tools, provider-build, models-store), integration (runtime, model), CDP UI (app-ui)
+                   web-tools, provider-build, models-store, subagent, skills), integration (runtime, model,
+                   subagent-model), CDP UI (app-ui)
 test/helpers/    cdp.mjs (launch built app + CDP, seeds app state), pi.mjs
                  (same provider registry as the app, saved default model)
 ```
@@ -96,6 +103,20 @@ and `main/index.ts`. The renderer only ever talks to the app through
   the two in sync. Rendered sections land in `pi.system` entries as
   `model[0].sections[key]` (the UI shows them as
   “System prompt updated” dividers).
+- **Agent Skills follow the spec's progressive disclosure** (`skills.ts`,
+  agentskills.io): a skill is a directory with a `SKILL.md` (frontmatter
+  `name` — lowercase-hyphen, must equal the directory name — and
+  `description`). Sources: user-global `~/.agents/skills/` (same
+  `ELECTROCODE_AGENTS_DIR` override as AGENTS.md) plus every ancestor's
+  `.agents/skills/` from the cwd; **nearest name wins** (project shadows
+  ancestor shadows global). Only `name — description` + the SKILL.md path
+  are advertised into the system prompt (extension `electrocode.skills`,
+  rendered per request like agents-md — live edits and new skills need no
+  restart; subagents inherit it); the model activates a skill by `read`ing
+  its SKILL.md. A SKILL.md that fails to parse is **never advertised** (a
+  broken description must not teach wrong triggers) — it surfaces only in
+  `skills.status` → the header badge as "Skills: N (M failed)". Don't add a
+  second activation path (no use_skill tool).
 - **Custom-provider model refresh** (`provider-build.ts`): the fetch URL is
   `${normalizedBase}/models` — `new URL("/models", base)` treats the path as
   absolute and silently drops the `/v1` prefix (shipped bug: refresh 404'd and

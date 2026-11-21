@@ -16,6 +16,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createWebTools } from "./web-tools.js";
 import { createSubagentExtension } from "./subagent.js";
+import { createSkillsExtension, detectSkills } from "./skills.js";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   createProvider,
@@ -67,7 +68,8 @@ import type {
   ProviderInfo,
   ProviderRefreshResult,
   SessionInfo,
-  SettingsPatch
+  SettingsPatch,
+  SkillsStatus
 } from "@shared/ipc.js";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -192,6 +194,9 @@ export class Runtime {
       createWebTools({ provider: this.settings.webSearchProvider ?? undefined })
     );
     this.registry.install(createSubagentExtension());
+    // Advertise Agent Skills (~/.agents/skills + per-project .agents/skills):
+    // name/description/path only; the model reads a SKILL.md to activate one.
+    this.registry.install(createSkillsExtension());
     // Inject each session's AGENTS.md (walked up from its working directory)
     // into the system prompt; re-read on every request, so edits are live.
     this.registry.install(createAgentsMdExtension());
@@ -295,6 +300,11 @@ export class Runtime {
   /** Which AGENTS.md apply to a working directory (for the session UI badge). */
   agentsMdStatus(cwd: string | null): AgentsMdStatus {
     return detectAgentsMd(cwd ?? undefined);
+  }
+
+  /** Which skills are advertised for a working directory (badge + failures). */
+  skillsStatus(cwd: string | null): SkillsStatus {
+    return detectSkills(cwd ?? undefined);
   }
 
   // ── sessions ──────────────────────────────────────────────────────────

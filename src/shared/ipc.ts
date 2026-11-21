@@ -235,6 +235,14 @@ export type AgentsMdStatus = {
   global: string | null;
 };
 
+/** Skills advertised for a working directory — for the session UI badge. */
+export type SkillsStatus = {
+  /** Skills that parsed and are listed in the system prompt. */
+  count: number;
+  /** Skill folders with a SKILL.md that failed to parse, with the reason. */
+  failed: { dir: string; reason: string }[];
+};
+
 export const ipc = {
   // sessions
   sessionsList: "electrocode:sessions:list",
@@ -266,6 +274,8 @@ export const ipc = {
   settingsSet: "electrocode:settings:set",
   // agents.md
   agentsMdStatus: "electrocode:agents-md:status",
+  // skills
+  skillsStatus: "electrocode:skills:status",
   // misc
   dialogPickDir: "electrocode:dialog:pick-dir",
 } as const;

@@ -53,6 +53,9 @@ const api: ElectronApi = {
   },
   agentsMd: {
     status: (cwd) => ipcRenderer.invoke(ipc.agentsMdStatus, cwd)
+  },
+  skills: {
+    status: (cwd) => ipcRenderer.invoke(ipc.skillsStatus, cwd)
   }
 };
 

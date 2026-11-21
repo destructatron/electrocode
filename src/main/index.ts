@@ -112,6 +112,11 @@ export function registerIpc(): void {
     runtime.agentsMdStatus(typeof cwd === "string" ? cwd : null)
   );
 
+  // ── skills ────────────────────────────────────────────────────────────
+  ipcMain.handle(ipc.skillsStatus, (_e, cwd) =>
+    runtime.skillsStatus(typeof cwd === "string" ? cwd : null)
+  );
+
   // ── dialogs ───────────────────────────────────────────────────────────
   ipcMain.handle(ipc.dialogPickDir, async () => {
     if (!win) return null;
