@@ -36,7 +36,7 @@ src/main/        Electron main process
   db.ts            raw-SQL session deletion (electron-free module)
   agents-md.ts     AGENTS.md discovery + system-prompt section (electron-free)
   settings.ts      app-wide defaults: load/save/normalize settings.json (electron-free)
-  provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins)
+  provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins), and `ASSUMED_MAX_TOKENS` (32768) is the output cap for models whose `/models` response states none — `max_model_len` is only ever the context window
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
   web-tools.ts     web_search + web_fetch tools; pluggable WebSearchProvider
                    registry (duckduckgo default), HTML→text, truncation (electron-free)
@@ -169,7 +169,9 @@ and `main/index.ts`. The renderer only ever talks to the app through
   `models.refresh({ allowNetwork: false })` after registering providers: that
   restores the cached lists into the in-memory registry with **no network**,
   so the menu is populated at startup. Removing a custom provider also
-  `modelsStore.delete(id)`s its stale cache.
+  `modelsStore.delete(id)`s its stale cache. The cache stores the numbers as
+  fetched, so a change to an assumed default reaches an existing install only
+  after the user refreshes (Settings → Refresh).
 - `builtinModels` comes from `@earendil-works/pi-ai/providers/all`;
   `BackgroundContext` from `@earendil-works/chord/context`.
 

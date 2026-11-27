@@ -25,6 +25,24 @@ import type { CustomProviderInput } from "@shared/ipc.js";
 /** Custom OpenAI-compatible providers the user added from the settings panel. */
 export type StoredCustomProvider = CustomProviderInput;
 
+/**
+ * Output cap assumed for a model whose endpoint doesn't report one.
+ *
+ * OpenAI-compatible `/models` routes mostly don't: llama.cpp-family servers
+ * (omlx, vLLM, LM Studio) report only `max_model_len`, which is the *context
+ * window*, while `max_completion_tokens` is Ollama/OpenRouter-only. The
+ * assumption is what actually gets sent as `max_completion_tokens`, and
+ * reasoning shares that ceiling, so a low guess silently truncates
+ * thinking-heavy coding turns at `stopReason: "length"` before any answer
+ * text is produced. 32768 is what current coding models offer. Guessing high
+ * is safe — pi-ai clamps the value to the remaining context on every request —
+ * guessing low is not.
+ */
+const ASSUMED_MAX_TOKENS = 32768;
+
+/** Context window assumed when the endpoint reports neither length field. */
+const ASSUMED_CONTEXT_WINDOW = 128000;
+
 function apiFor(api: Api) {
   switch (api) {
     case "openai-responses":
@@ -130,8 +148,8 @@ function toCustomModels(def: StoredCustomProvider): Model<Api>[] {
     baseUrl: chatBaseUrl(def),
     reasoning: m.reasoning ?? def.reasoning ?? false,
     input: m.input ?? ["text"],
-    contextWindow: m.contextWindow ?? 128000,
-    maxTokens: m.maxTokens ?? 8192,
+    contextWindow: m.contextWindow ?? ASSUMED_CONTEXT_WINDOW,
+    maxTokens: m.maxTokens ?? ASSUMED_MAX_TOKENS,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   }));
   return models as unknown as Model<Api>[];
@@ -156,8 +174,8 @@ function toFetchedModel(providerId: string, baseUrl: string, api: Api, reasoning
       baseUrl,
       reasoning: Boolean(meta.capabilities?.reasoning ?? meta.reasoning ?? reasoningDefault),
       input: ["text"],
-      contextWindow: meta.context_length ?? meta.max_model_len ?? 128000,
-      maxTokens: meta.max_completion_tokens ?? 8192,
+      contextWindow: meta.context_length ?? meta.max_model_len ?? ASSUMED_CONTEXT_WINDOW,
+      maxTokens: meta.max_completion_tokens ?? ASSUMED_MAX_TOKENS,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     } as unknown as Model<Api>;
   };

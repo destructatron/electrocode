@@ -208,9 +208,45 @@ describe("custom provider model refresh", () => {
     expect(alpha?.maxTokens).toBe(1024);
     expect(alpha?.reasoning).toBe(false);
     expect(beta?.reasoning).toBe(true);
+    // A model with no metadata gets the assumed sizes, never a tiny cap that
+    // truncates long reasoning turns (see ASSUMED_MAX_TOKENS).
+    expect(beta?.contextWindow).toBe(128000);
+    expect(beta?.maxTokens).toBe(32768);
     // Fetched models must speak the api the provider was configured with.
     expect(alpha?.api).toBe("openai-responses");
     expect(beta?.api).toBe("openai-responses");
+  });
+
+  it("reads max_model_len as the context window and still assumes the output cap", { timeout: 30_000 }, async () => {
+    // The llama.cpp/omlx/vLLM shape: no completion-cap field at all. Reading
+    // max_model_len as the output cap (or defaulting the cap low) cut a
+    // 262144-context model's replies off at 8192 tokens of thinking.
+    const credentials = freshCredentials();
+    const respond: Respond = (url) =>
+      url.endsWith("/v1/models")
+        ? {
+            status: 200,
+            body: {
+              data: [
+                {
+                  id: "qwen-large",
+                  object: "model",
+                  owned_by: "omlx",
+                  model_type: "vlm",
+                  max_model_len: 262144
+                }
+              ]
+            }
+          }
+        : { status: 404, body: { error: "not found" } };
+    const { models } = await refreshAgainstMock(
+      (origin) => ({ id: "mock", name: "Mock", baseUrl: `${origin}/v1`, apiKey: "k", models: [] }),
+      credentials,
+      respond
+    );
+    const model = models.find((m) => m.id === "qwen-large");
+    expect(model?.contextWindow).toBe(262144);
+    expect(model?.maxTokens).toBe(32768);
   });
 
   it("applies the provider's reasoning flag to fetched models, with an explicit endpoint statement winning", { timeout: 30_000 }, async () => {
