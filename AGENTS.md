@@ -197,7 +197,11 @@ The screen and the accessibility tree must always show the *same* state:
 - **A failed turn is an assistant entry, and must read like one**: pi commits a
   provider failure as a `pi.assistant` entry carrying `stopReason: "error" |
   "aborted"` and `errorMessage` with no answer text — a blank bubble that
-  announces "Assistant responded" is a swallowed error. `assistantFailure()` +
+  announces "Assistant responded" is a swallowed error. So is
+  `stopReason: "length"` — the response hit the model's output ceiling (thinking
+  shares that budget, so the usual shape is a long trace and no answer) while
+  the runtime counts the turn as completed, leaving no run failure to show
+  instead. `assistantFailure()` +
   `assistantFailureText()` are the single wording source for the
   `.assistant-error` card in `MessageItem`, `assistantSummary`, and the live
   region. `runFailureReason()` words the live `runFailure.reason` code for the

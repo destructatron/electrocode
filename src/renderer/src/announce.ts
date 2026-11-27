@@ -53,23 +53,43 @@ export function assistantBlocks(entry: EntryView): Block[] {
   return blocks;
 }
 
-export type AssistantFailure = { detail: string; aborted: boolean };
+export type AssistantFailure =
+  | { kind: "error" | "aborted"; detail: string }
+  | {
+      kind: "length";
+      /** The response carries answer text, so it was cut off partway through. */
+      producedText: boolean;
+      /** The response carries a reasoning trace. */
+      producedThinking: boolean;
+    };
 
 /**
  * Why an assistant response ended badly. Providers report failures on the
- * assistant message itself (`errorMessage`, or a stop reason of `error` /
- * `aborted` with no message), so the transcript carries them and the UI has
- * to show them — otherwise a failed turn is an empty bubble that reads as a
- * normal "Assistant responded".
+ * assistant message itself (`errorMessage`, a stop reason of `error` /
+ * `aborted` with no message, or a `length` stop reason — the response hit the
+ * model's output ceiling), and the runtime commits each of those as an
+ * ordinary finished entry. The UI has to show them, otherwise a failed turn is
+ * an empty bubble that reads as a normal "Assistant responded".
  */
 export function assistantFailure(entry: EntryView): AssistantFailure | null {
   const message = (entry.model?.[0] ?? {}) as Record<string, unknown>;
   const stopReason = typeof message.stopReason === "string" ? message.stopReason : "";
   const detail =
     typeof message.errorMessage === "string" ? message.errorMessage.replace(/\s+/g, " ").trim() : "";
-  if (detail) return { detail, aborted: stopReason === "aborted" };
-  if (stopReason === "error" || stopReason === "aborted") {
-    return { detail: "", aborted: stopReason === "aborted" };
+  if (detail) return stopReason === "aborted" ? { kind: "aborted", detail } : { kind: "error", detail };
+  if (stopReason === "error" || stopReason === "aborted") return { kind: stopReason, detail: "" };
+  // A response that ran out of output tokens ends cleanly as far as the
+  // provider is concerned — no error, and the turn is not a failure for the
+  // runtime — so nothing else surfaces it. Reasoning shares the output
+  // ceiling, which is why the common shape is a long thinking trace and no
+  // answer at all.
+  if (stopReason === "length") {
+    const blocks = assistantBlocks(entry);
+    return {
+      kind: "length",
+      producedText: blocks.some((b) => b.type === "text" && b.text.trim() !== ""),
+      producedThinking: blocks.some((b) => b.type === "thinking" && b.text.trim() !== "")
+    };
   }
   return null;
 }
@@ -79,8 +99,15 @@ export function assistantFailure(entry: EntryView): AssistantFailure | null {
  * accessible name, so the two never word it differently.
  */
 export function assistantFailureText(failure: AssistantFailure, maxText = 400): string {
+  if (failure.kind === "length") {
+    const cutoff = "Answer cut off by the model's output limit";
+    if (failure.producedText) return cutoff;
+    return failure.producedThinking
+      ? `${cutoff} before it produced any text. All of it went to reasoning`
+      : `${cutoff} before it produced any text`;
+  }
   const detail = truncate(failure.detail, maxText);
-  if (failure.aborted) return detail ? `Answer stopped: ${detail}` : "Answer stopped before it finished";
+  if (failure.kind === "aborted") return detail ? `Answer stopped: ${detail}` : "Answer stopped before it finished";
   return detail ? `Provider error: ${detail}` : "Provider error: no message from the model";
 }
 

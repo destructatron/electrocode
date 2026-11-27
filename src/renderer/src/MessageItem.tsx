@@ -226,8 +226,9 @@ function AssistantMessage({
   const display = verbose || renderedFull.length <= 400 ? fullText : truncate(renderedFull, 400);
   const truncated = !verbose && display.endsWith("…");
   const thinkingText = thinking.map((t) => t.text).join(" ");
-  // A provider error arrives as an assistant message with no answer text, so
-  // it must be shown here — otherwise the entry is an empty bubble.
+  // A provider error or an output-limit cutoff arrives as an assistant message
+  // with no answer text, so it must be shown here — otherwise the entry is an
+  // empty bubble.
   const failure = assistantFailure(item.entry);
   const failureDisplay = failure
     ? assistantFailureText(failure, verbose ? Number.POSITIVE_INFINITY : 400)
@@ -275,7 +276,7 @@ function AssistantMessage({
             </div>
           )}
           {failure && (
-            <div className={`assistant-error${failure.aborted ? " aborted" : ""}`}>
+            <div className={`assistant-error${failure.kind === "aborted" ? " aborted" : ""}`}>
               {failureDisplay}
             </div>
           )}

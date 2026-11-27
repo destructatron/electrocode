@@ -130,7 +130,7 @@ describe("assistant failures", () => {
 
   it("reads the provider error instead of a blank response", () => {
     const entry = failed({ stopReason: "error", errorMessage: "429 Too Many Requests" });
-    expect(assistantFailure(entry)).toEqual({ detail: "429 Too Many Requests", aborted: false });
+    expect(assistantFailure(entry)).toEqual({ kind: "error", detail: "429 Too Many Requests" });
     expect(assistantSummary(entry)).toBe("Provider error: 429 Too Many Requests");
     expect(announceEntry(entry)).toBe("Provider error: 429 Too Many Requests");
   });
@@ -164,6 +164,52 @@ describe("assistant failures", () => {
   it("says nothing for a normal response", () => {
     expect(assistantFailure(assistant([textBlock("hi")]))).toBeNull();
     expect(assistantFailure(assistant([callBlock("1", "bash")]))).toBeNull();
+  });
+});
+
+describe("output-limit cutoff", () => {
+  // What a turn leaves behind when reasoning fills the output budget: a
+  // thinking block, no answer, no tool call, and a provider that considers the
+  // response finished — so no run failure either. Without surfacing the stop
+  // reason, the UI reads it as "Assistant responded" over an empty bubble.
+  const ranOut = (content: unknown[]): any => ({
+    id: 1,
+    kind: "pi.assistant",
+    createdAt: 0,
+    updatedAt: 0,
+    model: [{ role: "assistant", content, stopReason: "length" }]
+  });
+
+  it("reads a reasoning-only cutoff as a failure", () => {
+    const entry = ranOut([thinkingBlock("a very long plan")]);
+    expect(assistantFailure(entry)).toEqual({
+      kind: "length",
+      producedText: false,
+      producedThinking: true
+    });
+    const summary = assistantSummary(entry);
+    expect(summary).toBe(
+      "Answer cut off by the model's output limit before it produced any text. All of it went to reasoning"
+    );
+    expect(announceEntry(entry)).toBe(summary);
+  });
+  it("names the cutoff without leaking the collapsed trace", () => {
+    expect(assistantSummary(ranOut([thinkingBlock("secret thoughts")]))).not.toContain("secret");
+  });
+  it("reports a cutoff with nothing in the response at all", () => {
+    expect(assistantSummary(ranOut([]))).toBe(
+      "Answer cut off by the model's output limit before it produced any text"
+    );
+  });
+  it("keeps a partial answer and reports the cutoff alongside it", () => {
+    expect(assistantSummary(ranOut([textBlock("Half an answer")]))).toBe(
+      "Assistant: Half an answer. Answer cut off by the model's output limit"
+    );
+  });
+  it("pairs the cutoff with a tool call it ran out of room to finish", () => {
+    expect(assistantSummary(ranOut([callBlock("1", "bash")]))).toBe(
+      "Assistant calls the bash tool. Answer cut off by the model's output limit before it produced any text"
+    );
   });
 });
 
