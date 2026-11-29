@@ -415,10 +415,20 @@ describe("markdown rendering", () => {
           const bubble = await wait('.message.user .bubble');
           if (!bubble) return { err: "no user bubble" };
           const a = bubble.querySelector("a");
+          const hrefBefore = window.location.href;
+          // React's handler must intercept the activation: dispatchEvent returns
+          // false once preventDefault has run.
+          const intercepted = a
+            ? !a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+            : false;
+          await sleep(300);
           return {
             h1: bubble.querySelector("h1")?.textContent ?? "",
             listItems: [...bubble.querySelectorAll("ul li")].map((li) => li.textContent.trim()),
-            link: { text: a?.textContent ?? "", href: a?.getAttribute("href") ?? "", target: a?.getAttribute("target") ?? "" },
+            link: { text: a?.textContent ?? "", href: a?.getAttribute("href") ?? "", hasTarget: a?.hasAttribute("target") ?? false },
+            bridge: typeof window.electrocode?.shell?.openExternal === "function",
+            intercepted,
+            stayedPut: window.location.href === hrefBefore,
             text: (bubble.textContent ?? "").replace(/\\s+/g, " ").trim(),
             label: bubble.closest("li")?.getAttribute("aria-label") ?? ""
           };
@@ -431,7 +441,13 @@ describe("markdown rendering", () => {
     expect(sent.listItems).toEqual(["Read the docs", "Run the tests"]);
     expect(sent.link.text).toBe("pi.dev");
     expect(sent.link.href).toBe("https://pi.dev");
-    expect(sent.link.target).toBe("_blank");
+    // A link belongs in the user's browser, not in an Electron tab: no target
+    // (that would open a window here), and the click is intercepted and handed
+    // to shell.openExternal instead of navigating the app away.
+    expect(sent.link.hasTarget).toBe(false);
+    expect(sent.bridge).toBe(true);
+    expect(sent.intercepted).toBe(true);
+    expect(sent.stayedPut).toBe(true);
     // the accessible name mirrors the RENDERED text: no markdown syntax,
     // link text instead of link syntax
     expect(sent.label).toBe("You: Deploy checklist Read the docs Run the tests See pi.dev");

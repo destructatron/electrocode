@@ -48,6 +48,10 @@ export interface ElectronApi {
   dialog: {
     pickDir(): Promise<string | null>;
   };
+  shell: {
+    /** Open a link in the user's browser. Main refuses anything but web/mail. */
+    openExternal(url: string): Promise<void>;
+  };
   settings: {
     get(): Promise<AppSettings>;
     /** Apply a partial update; the returned value is the full new settings. */

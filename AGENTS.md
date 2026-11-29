@@ -38,6 +38,7 @@ src/main/        Electron main process
   settings.ts      app-wide defaults: load/save/normalize settings.json (electron-free)
   provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins), and `ASSUMED_MAX_TOKENS` (32768) is the output cap for models whose `/models` response states none — `max_model_len` is only ever the context window
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
+  external-url.ts  scheme allowlist for links handed to the OS browser (electron-free)
   web-tools.ts     web_search + web_fetch tools; pluggable WebSearchProvider
                    registry (duckduckgo default), HTML→text, truncation (electron-free)
   subagent.ts      the subagent tool: task-owned child conversations, follow-ups
@@ -54,7 +55,8 @@ src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
                  session model menu without a restart)
 src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
 test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
-                   web-tools, provider-build, models-store, subagent, skills), integration (runtime, model,
+                   web-tools, provider-build, models-store, subagent, skills,
+                   external-url), integration (runtime, model,
                    subagent-model), CDP UI (app-ui)
 test/helpers/    cdp.mjs (launch built app + CDP, seeds app state), pi.mjs
                  (same provider registry as the app, saved default model)
@@ -209,8 +211,14 @@ The screen and the accessibility tree must always show the *same* state:
   new runtime reason is never blank.
 - **Markdown bubbles** (`renderer/src/Markdown.tsx`): message text is
   GitHub-flavoured markdown rendered by `react-markdown` + `remark-gfm`. Raw
-  HTML in model output is never executed (shown as literal text); links open
-  in a new, isolated tab. The accessible name mirrors the **rendered** text,
+  HTML in model output is never executed (shown as literal text). A link click is
+  intercepted and handed to the `shell.openExternal` IPC, so links open in the
+  user's browser and never inside the app; keep the anchor's `href` (assistive
+  tech needs a real link) and keep `openableUrl` (`external-url.ts`) as the
+  scheme allowlist — http/https/mailto only, because `file:` or a custom scheme
+  would have the OS launch something. `webContents` also denies window opens, so
+  nothing spawns an Electron window. The accessible name mirrors the **rendered**
+  text,
   not the source: `renderedMarkdownText()` (`markdown-text.ts`) converts the
   source to what the screen shows (link text, no markers), and *both* the
   visible summary and the name truncate on the rendered length — so the

@@ -47,6 +47,9 @@ const api: ElectronApi = {
   dialog: {
     pickDir: () => ipcRenderer.invoke(ipc.dialogPickDir)
   },
+  shell: {
+    openExternal: (url) => ipcRenderer.invoke(ipc.shellOpenExternal, url)
+  },
   settings: {
     get: () => ipcRenderer.invoke(ipc.settingsGet),
     set: (patch) => ipcRenderer.invoke(ipc.settingsSet, patch)

@@ -278,4 +278,5 @@ export const ipc = {
   skillsStatus: "electrocode:skills:status",
   // misc
   dialogPickDir: "electrocode:dialog:pick-dir",
+  shellOpenExternal: "electrocode:shell:open-external",
 } as const;

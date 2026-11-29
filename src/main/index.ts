@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { ipc, type CustomProviderPatch } from "@shared/ipc.js";
+import { openableUrl } from "./external-url.js";
 import { Runtime } from "./runtime.js";
 
 // Pin the app's data directory. Electron's default userData is derived from
@@ -49,6 +50,10 @@ function createWindow(): BrowserWindow {
   if (!app.isPackaged && process.argv.includes("--devtools")) {
     window.webContents.openDevTools({ mode: "detach" });
   }
+  // Links go to the OS browser (see the shell IPC), so nothing here ever wants
+  // a second window: without this, a stray window.open or a link click that
+  // slipped past the renderer handler would open an Electron window.
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.loadFile(join(__dirname, "../renderer/index.html"));
   return window;
 }
@@ -122,6 +127,17 @@ export function registerIpc(): void {
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
     return result.canceled ? null : result.filePaths[0];
+  });
+
+  ipcMain.handle(ipc.shellOpenExternal, async (_e, url: unknown) => {
+    const target = openableUrl(url);
+    if (!target) {
+      console.error(`[electrocode] refused a link with an unsafe scheme: ${String(url).slice(0, 200)}`);
+      return;
+    }
+    // A driven test run must not launch the user's browser.
+    if (isTestRun) return;
+    await shell.openExternal(target);
   });
 }
 
