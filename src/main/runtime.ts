@@ -18,6 +18,7 @@ import { createWebTools } from "./web-tools.js";
 import { createSubagentExtension } from "./subagent.js";
 import { createSkillsExtension, detectSkills } from "./skills.js";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { detectToolPath } from "./tool-path.js";
 import {
   createProvider,
   InMemoryCredentialStore,
@@ -222,12 +223,24 @@ export class Runtime {
     }
 
     const storage = await openNodeSqliteStorage(join(dataDir, "electrocode.sqlite"));
+    // Commands need the user's tool PATH, not the one a desktop-launched app
+    // inherits from launchd — that one has no Homebrew in it, so the model has
+    // to go hunting for `node` with a full path every time.
+    const toolPath = await detectToolPath();
+    if (toolPath.warning) {
+      console.error(`[electrocode] command PATH is the fallback, not the shell's: ${toolPath.warning}`);
+    }
+    const shellEnv = toolPath.path ? { PATH: toolPath.path } : undefined;
     this.harness = await Harness.open(
       storage,
       {
         models: this.models,
         registry: this.registry,
-        env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? process.cwd() }),
+        env: ({ cwd }) =>
+          new NodeExecutionEnv({
+            cwd: cwd ?? process.cwd(),
+            ...(shellEnv ? { shellEnv } : {})
+          }),
         settings: {
           progress: { partialIntervalMs: 100, outputIntervalMs: 100 },
           afterFailedRun: "keep"

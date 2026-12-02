@@ -39,6 +39,8 @@ src/main/        Electron main process
   provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins), and `ASSUMED_MAX_TOKENS` (32768) is the output cap for models whose `/models` response states none — `max_model_len` is only ever the context window
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
   external-url.ts  scheme allowlist for links handed to the OS browser (electron-free)
+  tool-path.ts     the PATH model commands run with: login+interactive shell
+                   capture, curated floor, `ELECTROCODE_PATH` override (electron-free)
   web-tools.ts     web_search + web_fetch tools; pluggable WebSearchProvider
                    registry (duckduckgo default), HTML→text, truncation (electron-free)
   subagent.ts      the subagent tool: task-owned child conversations, follow-ups
@@ -56,7 +58,7 @@ src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
 src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
 test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
                    web-tools, provider-build, models-store, subagent, skills,
-                   external-url), integration (runtime, model,
+                   external-url, tool-path), integration (runtime, model,
                    subagent-model), CDP UI (app-ui)
 test/helpers/    cdp.mjs (launch built app + CDP, seeds app state), pi.mjs
                  (same provider registry as the app, saved default model)
@@ -174,6 +176,18 @@ and `main/index.ts`. The renderer only ever talks to the app through
   `modelsStore.delete(id)`s its stale cache. The cache stores the numbers as
   fetched, so a change to an assumed default reaches an existing install only
   after the user refreshes (Settings → Refresh).
+- **Model commands do not inherit your shell's PATH.** `Runtime.init` builds one
+  with `detectToolPath()` (`tool-path.ts`) and hands it to
+  `new NodeExecutionEnv({ cwd, shellEnv })` — the seam pi-durable provides for
+  this; `shellEnv` is merged over `process.env` onto every command. Two reasons
+  it can't come from anywhere else: a desktop-launched app inherits launchd's
+  PATH (`/usr/bin:/bin:/usr/sbin:/sbin`, no Homebrew), and the `bash` tool runs
+  `/bin/bash -c`, which sources neither `.zprofile` nor `.zshrc`. Probe flags:
+  `-ilc` — `-l` alone misses the exports people put in `.zshrc` — and the value
+  is read from a sentinel pair around `$PATH`, because rc files print whatever
+  they like. Detection never throws: a missing or hanging shell falls back to the
+  curated floor and logs a `console.error`, so `node` is still found. Set
+  `ELECTROCODE_PATH` to pin the value outright (tests, power users).
 - `builtinModels` comes from `@earendil-works/pi-ai/providers/all`;
   `BackgroundContext` from `@earendil-works/chord/context`.
 
