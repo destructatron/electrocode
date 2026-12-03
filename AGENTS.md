@@ -39,6 +39,9 @@ src/main/        Electron main process
   provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins), and `ASSUMED_MAX_TOKENS` (32768) is the output cap for models whose `/models` response states none — `max_model_len` is only ever the context window
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
   external-url.ts  scheme allowlist for links handed to the OS browser (electron-free)
+  model-capabilities.ts  input modalities + chat/not-chat read off a /models entry
+                   (endpoint-stated only, default text; electron-free)
+  image-processor.ts  pi-durable's Photon image processor for the `read` tool
   tool-path.ts     the PATH model commands run with: login+interactive shell
                    capture, curated floor, `ELECTROCODE_PATH` override (electron-free)
   web-tools.ts     web_search + web_fetch tools; pluggable WebSearchProvider
@@ -58,7 +61,8 @@ src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
 src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
 test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
                    web-tools, provider-build, models-store, subagent, skills,
-                   external-url, tool-path), integration (runtime, model,
+                   external-url, tool-path, model-capabilities, image-processor),
+                   integration (runtime, model,
                    subagent-model), CDP UI (app-ui)
 test/helpers/    cdp.mjs (launch built app + CDP, seeds app state), pi.mjs
                  (same provider registry as the app, saved default model)
@@ -176,6 +180,25 @@ and `main/index.ts`. The renderer only ever talks to the app through
   `modelsStore.delete(id)`s its stale cache. The cache stores the numbers as
   fetched, so a change to an assumed default reaches an existing install only
   after the user refreshes (Settings → Refresh).
+- **Model input modalities come from the endpoint, never from a guess.**
+  `detectCapabilities()` (`model-capabilities.ts`) reads whatever dialect the
+  `/models` entry speaks (`model_type` on omlx, `architecture.input_modalities`
+  on OpenRouter, a `capabilities` list on Ollama, `supports_vision` booleans) and
+  defaults to `["text"]` when it says nothing: pi-ai drops image blocks for a
+  text-only model, but a model marked image-capable that isn't produces failures
+  or nonsense, so an unset assumption errs toward text. pi's vocabulary is
+  `text | image` only. An entry whose `model_type` is not chat (tts, embedding,
+  rerank, image generation) is **not listed at all** — selecting it could only
+  fail. A declared model entry still wins over the fetched one: pi-ai merges
+  fetched *over* declared by id, so `overrideFromDeclaration()` in
+  `provider-build.ts` applies the declaration after the fetch or Refresh erases
+  it.
+- **`read` needs an image processor to be useful with vision models.** Without
+  one it accepts only inline formats already inside 2000×2000 / 4.5 MB of base64
+  and reports anything bigger as unreadable; BMP is unreadable outright. Runtime
+  installs `createImageProcessor()` (`image-processor.ts`) into
+  `createCodingTools({ images })` — pi-durable's Photon-in-a-worker processor,
+  which also handles EXIF orientation and converts BMP to PNG.
 - **Model commands do not inherit your shell's PATH.** `Runtime.init` builds one
   with `detectToolPath()` (`tool-path.ts`) and hands it to
   `new NodeExecutionEnv({ cwd, shellEnv })` — the seam pi-durable provides for

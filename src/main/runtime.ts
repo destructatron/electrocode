@@ -15,6 +15,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createWebTools } from "./web-tools.js";
+import { createImageProcessor } from "./image-processor.js";
 import { createSubagentExtension } from "./subagent.js";
 import { createSkillsExtension, detectSkills } from "./skills.js";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -187,7 +188,10 @@ export class Runtime {
       modelsStore: this.modelsStore
     });
 
-    this.registry.install(createCodingTools());
+    // `read` needs an image processor to shrink and convert images outside the
+    // provider limits; without one, a large screenshot or a BMP is unreadable.
+    const images = await createImageProcessor();
+    this.registry.install(createCodingTools(images ? { images } : {}));
     // Web search + fetch. The search backend is provider-pluggable (settings
     // `webSearchProvider`, default DuckDuckGo — no key needed); keyed services
     // (tavily/firecrawl) register in web-tools.ts and select through settings.
