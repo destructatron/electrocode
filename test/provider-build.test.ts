@@ -249,6 +249,61 @@ describe("custom provider model refresh", () => {
     expect(model?.maxTokens).toBe(32768);
   });
 
+  it("reads stated input modalities and hides models that cannot chat", { timeout: 30_000 }, async () => {
+    const credentials = freshCredentials();
+    await credentials.modify("mock", () => Promise.resolve({ type: "api_key" as const, key: "k" }));
+    const respond: Respond = (url) =>
+      url.endsWith("/v1/models")
+        ? {
+            status: 200,
+            body: {
+              data: [
+                // llama.cpp-family servers state nothing: text-only, to be safe.
+                { id: "text-only", max_model_len: 262144 },
+                // omlx states a vision-language model.
+                { id: "vlm-model", model_type: "vlm", max_model_len: 262144 },
+                // and a text-to-speech model, which cannot take a message.
+                { id: "voice-model", model_type: "audio_tts", max_model_len: 131072 }
+              ]
+            }
+          }
+        : { status: 404, body: { error: "not found" } };
+
+    const { models } = await refreshAgainstMock(
+      (origin) => ({ id: "mock", name: "Mock", baseUrl: `${origin}/v1`, apiKey: "k" }),
+      credentials,
+      respond
+    );
+    expect(models.map((m) => m.id)).toEqual(["text-only", "vlm-model"]);
+    expect(models.find((m) => m.id === "text-only")?.input).toEqual(["text"]);
+    expect(models.find((m) => m.id === "vlm-model")?.input).toEqual(["text", "image"]);
+  });
+
+  it("lets a declared model override what the endpoint reported", { timeout: 30_000 }, async () => {
+    const credentials = freshCredentials();
+    await credentials.modify("mock", () => Promise.resolve({ type: "api_key" as const, key: "k" }));
+    // pi-ai merges fetched models over declared ones by id, so without an
+    // explicit override a Refresh would erase everything the user declared.
+    const { models } = await refreshAgainstMock(
+      (origin) => ({
+        id: "mock",
+        name: "Mock",
+        baseUrl: `${origin}/v1`,
+        apiKey: "k",
+        models: [{ id: "alpha", input: ["text", "image"], maxTokens: 32768 }]
+      }),
+      credentials,
+      okModels
+    );
+    const alpha = models.find((m) => m.id === "alpha");
+    expect(alpha?.input).toEqual(["text", "image"]);
+    expect(alpha?.maxTokens).toBe(32768);
+    // Facts the declaration didn't mention still come from the endpoint.
+    expect(alpha?.contextWindow).toBe(4096);
+    // A model nobody declared keeps the fetched values.
+    expect(models.find((m) => m.id === "beta")?.maxTokens).toBe(32768);
+  });
+
   it("applies the provider's reasoning flag to fetched models, with an explicit endpoint statement winning", { timeout: 30_000 }, async () => {
     const credentials = freshCredentials();
     await credentials.modify("mock", () => Promise.resolve({ type: "api_key" as const, key: "k" }));

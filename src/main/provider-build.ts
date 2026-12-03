@@ -20,7 +20,8 @@ import {
   type LayeredCredentialStore,
   type PiCustomProviderDef
 } from "./pi-config.js";
-import type { CustomProviderInput } from "@shared/ipc.js";
+import type { CustomModelInput, CustomProviderInput } from "@shared/ipc.js";
+import { detectCapabilities, type InputModality } from "./model-capabilities.js";
 
 /** Custom OpenAI-compatible providers the user added from the settings panel. */
 export type StoredCustomProvider = CustomProviderInput;
@@ -112,10 +113,22 @@ export function customProvider(
       const response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
       if (!response.ok) throw new Error(`GET ${url} failed: ${response.status}`);
       const body = (await response.json()) as { data?: Record<string, unknown>[] };
-      // Fetched models speak the provider's selected api, whatever it is,
-      // and fall back to the provider's reasoning flag when the endpoint's
+      // Fetched models speak the provider's selected api, whatever it is, and
+      // fall back to the provider's reasoning flag when the endpoint's
       // /models response doesn't state reasoning per model.
-      return (body.data ?? []).map(toFetchedModel(def.id, chatBaseUrl(def), api, Boolean(def.reasoning)));
+      const toModel = toFetchedModel(def.id, chatBaseUrl(def), api, Boolean(def.reasoning));
+      const declared = new Map((def.models ?? []).map((entry) => [entry.id, entry]));
+      const models: Model<Api>[] = [];
+      for (const entry of body.data ?? []) {
+        if (!entry) continue;
+        const capabilities = detectCapabilities(entry);
+        // Speech, embedding and image-generation endpoints appear in these
+        // lists too. They can't take a chat message, so they aren't offered.
+        if (!capabilities.chat) continue;
+        const model = toModel(entry, capabilities.input);
+        models.push(overrideFromDeclaration(model, declared.get(model.id)));
+      }
+      return models;
     }
   });
 }
@@ -156,7 +169,7 @@ function toCustomModels(def: StoredCustomProvider): Model<Api>[] {
 }
 
 function toFetchedModel(providerId: string, baseUrl: string, api: Api, reasoningDefault = false) {
-  return (raw: Record<string, unknown>): Model<Api> => {
+  return (raw: Record<string, unknown>, input: InputModality[]): Model<Api> => {
     const id = String(raw.id ?? raw.name ?? "model");
     const meta = raw as {
       name?: string;
@@ -173,10 +186,27 @@ function toFetchedModel(providerId: string, baseUrl: string, api: Api, reasoning
       provider: providerId as never,
       baseUrl,
       reasoning: Boolean(meta.capabilities?.reasoning ?? meta.reasoning ?? reasoningDefault),
-      input: ["text"],
+      input,
       contextWindow: meta.context_length ?? meta.max_model_len ?? ASSUMED_CONTEXT_WINDOW,
       maxTokens: meta.max_completion_tokens ?? ASSUMED_MAX_TOKENS,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
     } as unknown as Model<Api>;
   };
+}
+
+/**
+ * What the user declared about this model id beats what the endpoint said.
+ * pi-ai merges a fetched model *over* the declared one of the same id, so the
+ * override has to happen here or the next Refresh erases it.
+ */
+function overrideFromDeclaration(model: Model<Api>, declared?: CustomModelInput): Model<Api> {
+  if (!declared) return model;
+  return {
+    ...model,
+    name: declared.name ?? model.name,
+    reasoning: declared.reasoning ?? model.reasoning,
+    input: (declared.input as InputModality[] | undefined) ?? model.input,
+    contextWindow: declared.contextWindow ?? model.contextWindow,
+    maxTokens: declared.maxTokens ?? model.maxTokens
+  } as Model<Api>;
 }

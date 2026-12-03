@@ -400,7 +400,7 @@ export function ChatView({
             <optgroup key={provider.id} label={provider.name}>
               {provider.models.map((m) => (
                 <option key={`${provider.id}::${m.id}`} value={`${provider.id}::${m.id}`}>
-                  {m.name} ({m.contextWindow / 1000}k)
+                  {m.name} ({m.contextWindow / 1000}k{m.input.includes("image") ? ", images" : ""})
                 </option>
               ))}
             </optgroup>
