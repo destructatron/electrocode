@@ -476,9 +476,18 @@ describe.skipIf(!saved)("message list navigation", () => {
           await sleep(200);
           pickBtn("Send").click();
           const list = document.querySelector("div.messages ul");
-          // the assistant entry appears as soon as the run starts (success or failure card),
-          // so 2 items means the list is stable enough to navigate
-          for (let i = 0; i < 60 && list.children.length < 2; i++) await sleep(500);
+          // Wait for the list to settle, not just to have 2 items: the assistant
+          // placeholder appears as soon as the run starts, but the "System prompt
+          // updated" divider can commit after it (pi-durable 1.5.0+), so require
+          // the item count to stay unchanged across reads before navigating.
+          let stable = 0;
+          let last = -1;
+          for (let i = 0; i < 120 && stable < 4; i++) {
+            await sleep(500);
+            const n = list.children.length;
+            stable = n >= 2 && n === last ? stable + 1 : 0;
+            last = n;
+          }
           const count = list.children.length;
           const indexOfFocus = () => list.contains(document.activeElement) ? [...list.children].indexOf(document.activeElement) : -1;
           list.lastElementChild.focus();

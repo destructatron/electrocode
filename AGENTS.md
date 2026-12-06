@@ -80,7 +80,19 @@ and `main/index.ts`. The renderer only ever talks to the app through
 - **WatchHandle**: `watch.value` is a synchronous property; `watch.start(fn)`
   is not awaited; `watch.closed` is a `Promise<WatchEnd>`; stop with
   `await watch.stop()`. The Runtime keeps exactly one active watch
-  (`watchedId`) and closes it before opening another.
+  (`watchedId`) and closes it before opening another. Watch listeners and
+  end results are **tagged** (pi-durable 1.5.0+): a listener gets a
+  `WatchCall` (`{ kind: "value", value, ops, retired }`), and `WatchEnd` /
+  `SessionEnd` carry `kind` — a failed watch or session ends
+  `kind: "failed"` (never `reason: "session_failed"`).
+- **The Session caches point reads** of conversation/task records
+  (pi-durable 1.5.0+), so rows deleted by raw SQL behind its back stay
+  readable via `harness.conversation(id)` until LRU-evicted. Scans hit
+  storage directly; `Runtime` keeps a `deletedIds` set and refuses
+  re-acquiring deleted sessions.
+- **Tool schemas are plain JSON Schema** built with
+  `@earendil-works/pi-schema` (`obj`/`str`/`num`/`opt`, direct dependency).
+  pi-ai no longer re-exports typebox's `Type` (removed in its 1.5.0).
 - **Conversation scans** go through a commit:
   `harness.commit(tx => tx.scanConversations({}, limit, undefined), ctx)`.
 - **There is no conversation-delete API** (transcripts are an append-only

@@ -9,7 +9,7 @@
 // settings. `web_fetch` is provider-agnostic and stays local.
 //
 // Electron-free: unit-tested in plain Node.
-import { Type } from "@earendil-works/pi-ai";
+import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { Extension } from "@earendil-works/pi-durable";
 
@@ -342,10 +342,10 @@ export function createWebTools(config: WebToolsConfig = {}): Extension {
   const webSearch = defineTool({
     name: "web_search",
     description: `Search the web using ${provider.name}. Returns up to 8 results (numbered title, URL, snippet). Use web_fetch to read a full page.`,
-    parameters: Type.Object({
-      query: Type.String({ description: "Search query" }),
-      maxResults: Type.Optional(
-        Type.Number({ description: "Maximum number of results (1-20, default 8)" })
+    parameters: obj({
+      query: str({ description: "Search query" }),
+      maxResults: opt(
+        num({ description: "Maximum number of results (1-20, default 8)" })
       )
     }),
     async execute(args, _api, context) {
@@ -378,8 +378,8 @@ export function createWebTools(config: WebToolsConfig = {}): Extension {
   const webFetch = defineTool({
     name: "web_fetch",
     description: `Fetch a web page's text content (HTML is converted to text). Truncated to ${WEB_MAX_LINES} lines or ${WEB_MAX_BYTES / 1024}KB (whichever is hit first).`,
-    parameters: Type.Object({
-      url: Type.String({ description: "URL to fetch (http or https)" })
+    parameters: obj({
+      url: str({ description: "URL to fetch (http or https)" })
     }),
     async execute(args, _api, context) {
       try {

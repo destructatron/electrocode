@@ -220,8 +220,20 @@ export function runFailureReason(reason: string): string {
       return "no model was available";
     case "aborted":
       return "the run was stopped";
+    case "reset":
+      return "the session's context was reset";
+    case "faulted":
+      return "the run's task failed";
+    case "orphaned":
+      return "the run was orphaned";
+    case "interrupted":
+      return "the app stopped while the model was answering";
     case "restart_limit":
       return "the run hit its restart limit";
+    case "nothing_to_answer":
+      return "there was nothing for the model to answer";
+    case "turn_limit":
+      return "the run hit its turn limit";
     default:
       return reason;
   }

@@ -17,7 +17,7 @@
 // hallucinated or borrowed id cannot inject prompts into unrelated sessions.
 //
 // Electron-free: unit-tested in plain Node.
-import { Type } from "@earendil-works/pi-ai";
+import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import { configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { ConversationId, EntryId, EntryRecord, Extension } from "@earendil-works/pi-durable";
 
@@ -114,14 +114,14 @@ export function createSubagentExtension(): Extension {
           "message can be short. Good for well-scoped research or targeted " +
           "reviews you may want to revisit, like asking a reviewer to fix " +
           "what it found.",
-        parameters: Type.Object({
-          task: Type.String({
+        parameters: obj({
+          task: str({
             description:
               "What the subagent should do. Self-contained for a new " +
               "subagent; just the new instruction for a follow-up."
           }),
-          sessionId: Type.Optional(
-            Type.Number({
+          sessionId: opt(
+            num({
               description:
                 "An existing subagent session from this conversation's " +
                 "results, to continue it instead of launching a new one."

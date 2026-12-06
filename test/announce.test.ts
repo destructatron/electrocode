@@ -217,6 +217,9 @@ describe("runFailureReason", () => {
   it("words the known reasons", () => {
     expect(runFailureReason("model_error")).toBe("the model returned an error");
     expect(runFailureReason("no_model")).toBe("no model was available");
+    expect(runFailureReason("interrupted")).toBe("the app stopped while the model was answering");
+    expect(runFailureReason("nothing_to_answer")).toBe("there was nothing for the model to answer");
+    expect(runFailureReason("turn_limit")).toBe("the run hit its turn limit");
   });
   it("passes an unknown reason through", () => {
     expect(runFailureReason("something_new")).toBe("something_new");

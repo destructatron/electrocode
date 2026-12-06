@@ -159,6 +159,7 @@ export class Runtime {
   private registry = createRegistry();
   private watchStop: (() => Promise<void>) | null = null;
   private watchedId: number | null = null;
+  private readonly deletedIds = new Set<number>();
   private listeners = new Set<ChatUpdateListener>();
   private loginListeners = new Set<(event: LoginEvent) => void>();
   private activeLogin: {
@@ -255,7 +256,7 @@ export class Runtime {
     this.harness.resume();
 
     this.harness.closed.then((end) => {
-      if (end.reason === "failed") console.error("[electrocode] session failed:", end.error);
+      if (end.kind === "failed") console.error("[electrocode] session failed:", end.error);
     });
   }
 
@@ -409,6 +410,7 @@ export class Runtime {
   async deleteSession(id: number): Promise<void> {
     if (id === Number(ROOT_CONVERSATION_ID)) throw new Error("The root session cannot be deleted");
     if (this.watchedId === id) await this.closeWatch();
+    this.deletedIds.add(id);
     let hadRun = false;
     const childIds: number[] = [];
     try {
@@ -428,7 +430,10 @@ export class Runtime {
     }
     // Give the scheduler a moment to settle the aborted run before its rows go.
     if (hadRun) await new Promise((resolve) => setTimeout(resolve, 500));
-    for (const childId of childIds) deleteConversationRows(sessionsDbPath(), childId);
+    for (const childId of childIds) {
+      this.deletedIds.add(childId);
+      deleteConversationRows(sessionsDbPath(), childId);
+    }
     deleteConversationRows(sessionsDbPath(), id);
   }
 
@@ -447,13 +452,13 @@ export class Runtime {
     watch.closed.then((end) => {
       if (this.watchStop) {
         this.watchStop = null;
-        if (end.reason === "session_failed") {
+        if (end.kind === "failed") {
           console.error("[electrocode] watch ended: session failed");
         }
       }
     });
-    watch.start(async (value) => {
-      this.emit(viewToState(value));
+    watch.start(async (call) => {
+      if (call.kind === "value") this.emit(viewToState(call.value));
     });
     return viewToState(initial);
   }
@@ -469,6 +474,10 @@ export class Runtime {
   // ── chat ──────────────────────────────────────────────────────────────
 
   private async acquire(id: number): Promise<Conversation> {
+    // The Session caches point reads of conversation records, so a row
+    // deleted behind its back (raw SQL in deleteSession) can stay readable
+    // from the cache until evicted; refuse ids this process deleted.
+    if (this.deletedIds.has(id)) throw new Error(`No such session: ${id}`);
     const conversation = await this.harness.conversation(id as never, ctx);
     if (!conversation) throw new Error(`No such session: ${id}`);
     return conversation;

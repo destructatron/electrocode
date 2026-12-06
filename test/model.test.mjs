@@ -114,8 +114,9 @@ describe.skipIf(!saved)("real model round trip (saved default model)", () => {
 
     const watch = await conv.watch(ctx);
     let liveUpdates = 0;
-    watch.start((v) => {
-      if (v.docs["pi.live"]?.generation?.message) liveUpdates++;
+    watch.start((call) => {
+      if (call.kind !== "value") return;
+      if (call.value.docs["pi.live"]?.generation?.message) liveUpdates++;
     });
 
     const sub = await conv.submit(

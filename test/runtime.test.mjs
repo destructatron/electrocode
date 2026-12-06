@@ -41,7 +41,9 @@ describe("pi-durable harness", () => {
     const conv = await harness.createConversation({ ownership: { kind: "ownerless" } }, ctx);
     const watch = await conv.watch(ctx);
     const valuesSeen = [];
-    watch.start((v) => valuesSeen.push(v));
+    watch.start((call) => {
+      if (call.kind === "value") valuesSeen.push(call.value);
+    });
     const sub = await conv.submit(
       {
         type: "input",
