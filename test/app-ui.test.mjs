@@ -804,7 +804,19 @@ describe("model refresh propagation", () => {
             if (thinkingSel) break;
             await sleep(250);
           }
-          return { before, after, selected, thinkingLevel: thinkingSel?.value ?? null };
+          // The app's *current* default, read from the app itself: an earlier
+          // test in this file changes it, so a hardcoded expectation (or the
+          // developer's real settings.json) would compare against a value this
+          // run already moved on from. The intent is "the new session got the
+          // app's default", whatever that default happens to be.
+          const settings = await window.electrocode.settings.get();
+          return {
+            before,
+            after,
+            selected,
+            thinkingLevel: thinkingSel?.value ?? null,
+            defaultThinking: settings.thinkingLevel ?? "off"
+          };
         })()`,
         { awaitPromise: true, timeout: 90_000 }
       );
@@ -814,8 +826,9 @@ describe("model refresh propagation", () => {
       expect(result.after).toEqual(["Alpha (32k)", "Beta (32k)"]);
       // …and the just-fetched model is actually selectable.
       expect(result.selected).toBe("mock-refresh::alpha");
-      // …and the reasoning toggle made the session offer a thinking level.
-      expect(result.thinkingLevel).toBe(saved?.thinkingLevel ?? "off");
+      // …and the reasoning toggle made the session offer a thinking level,
+      // set to the app's current default.
+      expect(result.thinkingLevel).toBe(result.defaultThinking);
       await app.evaluate(`window.electrocode.providers.customRemove("mock-refresh")`);
     } finally {
       server.close();
