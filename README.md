@@ -26,7 +26,8 @@ database before it is shown, so sessions survive crashes and restarts.
 - **Markdown messages**: message bubbles render GitHub-flavoured markdown
   (headings, lists, links, code, tables, blockquotes) via `react-markdown`.
   Raw HTML in model output is never executed — it is shown as literal text —
-  and links open in a new, isolated tab. Messages whose *rendered* text fits
+  and links are handed to the OS so they open in the user's browser, never in
+  the app itself. Messages whose *rendered* text fits
   the summary cap show in full (line breaks intact); longer ones collapse to
   a one-line summary of the clean rendered text (expand with Enter). Each
   message's accessible name mirrors the rendered text — no markdown syntax.
@@ -165,5 +166,5 @@ src/shared/      IPC channel names + payload types
 test/            vitest suite: unit, integration, and CDP-driven UI tests
 ```
 
-State lives in `~/Library/Application Support/electrocode/` (SQLite session
+State lives in the per-platform app-data directory (SQLite session
 database, app credentials, custom providers, and app-wide settings).
