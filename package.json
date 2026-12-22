@@ -2,7 +2,10 @@
   "name": "electrocode",
   "version": "0.1.0",
   "description": "A graphical coding harness for AI built on @earendil-works/pi-durable",
-  "author": "Harley",
+  "author": {
+    "name": "Harley Richardson",
+    "email": "destructatron2018@gmail.com"
+  },
   "main": "./out/main/index.js",
   "type": "module",
   "scripts": {
