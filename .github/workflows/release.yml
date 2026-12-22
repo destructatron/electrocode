@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # Cross-arch mac build: one arm64 runner produces both slices.
+          - os: macos-latest
+            builder-args: "--mac --arm64 --x64"
+            artifact-globs: |
+              dist/*.dmg
+              dist/*.zip
+          - os: ubuntu-latest
+            builder-args: "--linux"
+            artifact-globs: |
+              dist/*.AppImage
+              dist/*.deb
+          - os: windows-latest
+            builder-args: "--win"
+            artifact-globs: |
+              dist/*.exe
+              dist/*.exe.blockmap
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build app bundle
+        run: npm run build
+
+      - name: Package
+        run: npx electron-builder ${{ matrix.builder-args }} --publish never
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: ${{ matrix.artifact-globs }}
