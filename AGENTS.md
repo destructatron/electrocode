@@ -400,11 +400,13 @@ The screen and the accessibility tree must always show the *same* state:
   `true`. So `showNotification` subscribes to `failed` and logs it; never drop
   that handler, or the notification is silently dropped and the user is never
   told their turn finished unheard. `npm start` (the unsigned Electron.app in
-  node_modules, linker-signed only) and the `identity: null` mac package both
-  hit this. `npm run sign:dev` (`scripts/sign-dev-mac.mjs`) re-signs the dev
-  bundle so the feature can be tested — an ad-hoc signature is enough, as long
-  as the linker-signed flag is gone; shipping needs a real identity or
-  `mac.identity: "-"`.
+  node_modules, linker-signed only) hits this; `npm run sign:dev`
+  (`scripts/sign-dev-mac.mjs`) re-signs it so the feature can be tested.
+  Packaging uses `mac.identity: "-"` for the same reason — an ad-hoc signature
+  is enough, `identity: null` is not — and separately, macOS only *presents*
+  the notification if the app is allowed to notify (System Settings →
+  Notifications); a denied app gets sound and no banner, with no error anywhere.
+  Verified end to end by reading usernoted's own log, not by trusting `show()`.
 - **Web search is provider-pluggable, not DuckDuckGo.** `web-tools.ts` exposes
   a `WebSearchProvider` registry (`registerWebSearchProvider` / `createWebSearchProvider`);
   DuckDuckGo is registered as the default because it needs no key. To add a

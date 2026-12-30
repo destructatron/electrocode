@@ -61,12 +61,9 @@ database before it is shown, so sessions survive crashes and restarts.
   notification brings the app back. It covers the session you have open, it is
   switched off from Settings → Notifications, and it never stands in for the
   live-region announcements (a focused window is not interrupted).
-  **macOS needs a code-signed app**: since Electron 42 notifications go through
-  UNNotification, which refuses an unsigned build with `UNErrorDomain error 1`
-  (and `Notification.isSupported()` still reports `true`). The app logs that
-  failure rather than swallowing it. An unsigned `npm start` and the unsigned
-  `identity: null` mac package both hit it — see **Packaging** below for the
-  two ways to sign.
+  On macOS the app must also be **code-signed** and **allowed to notify** —
+  see **Packaging** below for both, and for why a silent app is usually one of
+  those two rather than a bug.
 - **Providers** (in the settings panel): all pi-ai built-in providers plus
   - existing pi configuration: custom providers from `~/.pi/agent/models.json`
     and credentials from `~/.pi/agent/auth.json` are loaded automatically
@@ -109,21 +106,30 @@ npm run package:mac -- --x64          # Intel Macs
 npm run package:mac -- --universal    # one binary for both
 ```
 
-- The builds are **unsigned** (`mac.identity: null` in the `build` config).
-  On first launch macOS shows a Gatekeeper warning — right-click → Open (or
-  `xattr -dr com.apple.quarantine Electrocode.app`) to dismiss it. To ship
-  signed builds, remove `identity: null` and provide a Developer ID
-  certificate via the `CSC` / `CSC_KEY_PASSWORD` environment variables.
-- **Unsigned means no notifications on macOS.** UNNotification (Electron 42+)
-  only delivers from a signed app, so with `identity: null` the installed app
-  shows nothing when a turn finishes — it logs `UNErrorDomain error 1` instead.
-  Either ship a real Developer ID signature, or opt into ad-hoc signing with
-  `mac.identity: "-"` (electron-builder then signs explicitly; note an ad-hoc
-  signature changes on every build, so users may see a keychain prompt for the
-  app's Safe Storage item after each update). In development, sign the bundle
-  `electron .` runs with `npm run sign:dev` (or `npm run sign:dev -- "My Dev
-  Certificate"` for a self-signed certificate with a stable identity, which
-  keeps the keychain prompt from coming back after every `npm install`).
+- The mac builds are **ad-hoc signed** (`mac.identity: "-"`). That is not for
+  Gatekeeper — an ad-hoc signature satisfies nobody's Gatekeeper policy — it is
+  because **macOS delivers desktop notifications only from a code-signed app**
+  (see *Turn notifications* above). With `identity: null` the bundle keeps the
+  linker's signature, `Info.plist` is not bound to it, and every notification
+  is refused with `UNErrorDomain error 1`. An unsigned build still runs; it just
+  notifies nobody. To ship properly, remove `identity: "-"` and provide a
+  Developer ID certificate via the `CSC` / `CSC_KEY_PASSWORD` environment
+  variables.
+- Two things to know when a packaged app stays silent:
+  - **Reinstall after rebuilding.** macOS keys notifications to the bundle id,
+    and LaunchServices may still be pointing at an older copy in `/Applications`.
+    A fresh `dist/` build does nothing until it replaces the installed one.
+  - **The app has to be allowed to notify.** The first signed launch asks; if
+    that prompt was dismissed or answered "Don't Allow", macOS keeps the
+    notification as sound-only (`authorizationStatus: Denied`, no banner, no
+    Notification Center entry) and says nothing about it. Check System Settings
+    → Notifications → Electrocode. Because an ad-hoc signature changes on every
+    build, some users may be asked again after an update.
+- In development, `npm start` runs the unsigned Electron.app from node_modules,
+  so notifications never appear. `npm run sign:dev` re-signs that bundle with an
+  ad-hoc signature (drop `npm install` and it is gone; re-run it), or with a
+  self-signed certificate for a stable identity that keeps the keychain prompt
+  from coming back: `npm run sign:dev -- "My Dev Certificate"`.
 - The icon is a single 1024px PNG (`build/icon.png`); electron-builder
   derives the platform icons (.icns/.ico/sized .png) from it. Regenerate it
   with `npm run icon` (`scripts/generate-icon.mjs`, dependency-free).
