@@ -8,7 +8,7 @@
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { ModelsStoreEntry } from "@earendil-works/pi-ai";
 import { createFileModelsStore } from "../src/main/models-store.js";
 
@@ -34,6 +34,10 @@ const entry: ModelsStoreEntry = {
 
 afterEach(() => {
   rmSync(path, { force: true });
+});
+
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
 });
 
 describe("file models store", () => {
