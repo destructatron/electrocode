@@ -3,13 +3,15 @@ import { api } from "./api.js";
 import type {
   ChatViewState,
   EntryView,
+  NotificationRequest,
   ProviderInfo,
   ProviderRefreshResult,
   SessionInfo
 } from "@shared/ipc.js";
 import { announceEntry, announceLiveDelta } from "./announce.js";
+import { turnCompleteNotice } from "./notify.js";
 import { liveRegionPush, liveRegionClear, onLiveRegion } from "./live-region.js";
-import { currentAnnouncements } from "./settings-bus.js";
+import { currentAnnouncements, currentNotifyOnTurnComplete } from "./settings-bus.js";
 import { publishProviders, onProviders, currentProviders } from "./providers-bus.js";
 
 export { liveRegionPush, liveRegionClear, onLiveRegion };
@@ -101,6 +103,16 @@ export function useChat(sessionId: number | null): ChatState {
     liveRegionPush(text);
   }, []);
 
+  // Whether the window is focused is main's call, not ours: it owns the
+  // BrowserWindow, so every finished turn is offered up and main drops the
+  // ones the user is already looking at.
+  const notify = useCallback((request: NotificationRequest | null) => {
+    if (!request) return;
+    api.notifications.show(request).catch((error: unknown) => {
+      console.error("[electrocode] notification failed", error);
+    });
+  }, []);
+
   useEffect(() => {
     if (!sessionId) return;
     let disposed = false;
@@ -135,6 +147,9 @@ export function useChat(sessionId: number | null): ChatState {
         }
       }
       announceLiveDelta(prevLive.current, next.live, announce, currentAnnouncements());
+      if (currentNotifyOnTurnComplete()) {
+        notify(turnCompleteNotice(prevLive.current, next.live, next.entries, sessionId));
+      }
       prevLive.current = next.live;
       setState(next);
       setHistory((prev) => {
@@ -156,7 +171,7 @@ export function useChat(sessionId: number | null): ChatState {
       off();
       void api.chat.close();
     };
-  }, [sessionId, announce]);
+  }, [sessionId, announce, notify]);
 
   const loadEarlier = useCallback(async () => {
     if (!sessionId || loadingEarlier || !hasEarlier) return;

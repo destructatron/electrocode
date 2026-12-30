@@ -1,6 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { join } from "node:path";
-import { ipc, type CustomProviderPatch } from "@shared/ipc.js";
+import { ipc, type CustomProviderPatch, type NotificationRequest } from "@shared/ipc.js";
+import type { NotificationOutcome } from "@shared/ipc.js";
+import { notificationOutcome } from "./notifications.js";
 import { openableUrl } from "./external-url.js";
 import { Runtime } from "./runtime.js";
 
@@ -62,6 +64,36 @@ function sendToWindow(channel: string, ...args: unknown[]): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 
+/**
+ * Post an OS notification for a finished turn. Focus is decided here, not in
+ * the renderer: main owns the window (and with it minimized/hidden state), so
+ * the renderer just offers every finished turn up and this drops the ones the
+ * user is already looking at. See notifications.ts for the policy.
+ */
+function showNotification(request: NotificationRequest): NotificationOutcome {
+  // No window at all counts as unfocused: nobody is looking at the app.
+  const outcome = notificationOutcome({
+    focused: Boolean(win && !win.isDestroyed() && win.isFocused()),
+    supported: Notification.isSupported(),
+    testRun: isTestRun
+  });
+  if (outcome !== "shown") return outcome;
+  try {
+    const notification = new Notification({ title: request.title, body: request.body });
+    // Clicking the notification is the way back into the app.
+    notification.on("click", () => {
+      if (!win || win.isDestroyed()) return;
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    });
+    notification.show();
+    return "shown";
+  } catch (error) {
+    console.error("[electrocode] notification failed", error);
+    return "unsupported";
+  }
+}
+
 export function registerIpc(): void {
   // ── sessions ──────────────────────────────────────────────────────────
   ipcMain.handle(ipc.sessionsList, () => runtime.listSessions());
@@ -120,6 +152,11 @@ export function registerIpc(): void {
   // ── skills ────────────────────────────────────────────────────────────
   ipcMain.handle(ipc.skillsStatus, (_e, cwd) =>
     runtime.skillsStatus(typeof cwd === "string" ? cwd : null)
+  );
+
+  // ── notifications ─────────────────────────────────────────────────────
+  ipcMain.handle(ipc.notificationsShow, (_e, request: NotificationRequest) =>
+    showNotification(request)
   );
 
   // ── dialogs ───────────────────────────────────────────────────────────

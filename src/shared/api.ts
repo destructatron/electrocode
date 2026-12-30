@@ -8,6 +8,8 @@ import type {
   EntryPage,
   LoginEvent,
   ModelRef,
+  NotificationOutcome,
+  NotificationRequest,
   ProviderInfo,
   ProviderRefreshResult,
   SessionInfo,
@@ -44,6 +46,14 @@ export interface ElectronApi {
     customAdd(input: CustomProviderInput): Promise<ProviderInfo[]>;
     customRemove(id: string): Promise<ProviderInfo[]>;
     customPatch(id: string, patch: CustomProviderPatch): Promise<ProviderInfo[]>;
+  };
+  notifications: {
+    /**
+     * Ask main to post an OS notification. Main decides whether it is wanted —
+     * a focused window (or an unsupported platform) suppresses it — so the
+     * renderer never has to peek at window state.
+     */
+    show(request: NotificationRequest): Promise<NotificationOutcome>;
   };
   dialog: {
     pickDir(): Promise<string | null>;

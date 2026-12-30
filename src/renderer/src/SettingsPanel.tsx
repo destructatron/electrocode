@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.js";
 import { useProviders } from "./hooks.js";
-import { publishAnnouncements } from "./settings-bus.js";
+import { publishAnnouncements, publishNotifyOnTurnComplete } from "./settings-bus.js";
 import { ANNOUNCEMENT_EVENTS } from "@shared/ipc.js";
 import type {
   AnnouncementEventId,
@@ -500,17 +500,20 @@ const ANNOUNCEMENT_LABELS: Record<AnnouncementEventId, string> = {
   contextChanges: "Context summarized or reset"
 };
 
-function AnnouncementSettings({
+function NotificationSettings({
   settings,
   saving,
-  onChange
+  onChange,
+  onNotifyChange
 }: {
   settings: AppSettings;
   saving: boolean;
   onChange: (id: AnnouncementEventId, value: boolean) => void;
+  onNotifyChange: (value: boolean) => void;
 }): React.JSX.Element {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <h3>Live region (screen reader)</h3>
       <p className="hint">
         Choose which events are read out in the live region while the agent works.
         Failed tool calls, failed responses and run errors are always announced.
@@ -526,19 +529,35 @@ function AnnouncementSettings({
           <span>{ANNOUNCEMENT_LABELS[id]}</span>
         </label>
       ))}
+      <h3>System notification</h3>
+      <label className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input
+          type="checkbox"
+          checked={settings.notifyOnTurnComplete}
+          disabled={saving}
+          onChange={(e) => onNotifyChange(e.target.checked)}
+        />
+        <span>Notify when an agent turn finishes</span>
+      </label>
+      <p className="hint">
+        Posts a desktop notification with a summary of the answer — but only
+        while the Electrocode window is not focused, and only for the session
+        you have open. Turning this off does not silence the live region.
+      </p>
     </div>
   );
 }
 
 /**
  * App-wide settings: per-session defaults (model, thinking level), the
- * provider management that used to live on the session screen, and the live
- * region's announcement toggles. Changes are persisted in the app's data dir
- * and reloaded on startup.
+ * provider management that used to live on the session screen, and how you
+ * get told when the agent finishes (live-region announcements and the OS
+ * notification). Changes are persisted in the app's data dir and reloaded on
+ * startup.
  */
 export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { providers, reload, refreshDynamic } = useProviders();
-  const [tab, setTab] = useState<"defaults" | "providers" | "announcements">("defaults");
+  const [tab, setTab] = useState<"defaults" | "providers" | "notifications">("defaults");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loginFor, setLoginFor] = useState<ProviderInfo | null>(null);
   const [saving, setSaving] = useState(false);
@@ -559,8 +578,9 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
     try {
       const next = await api.settings.set(patch);
       setSettings(next);
-      // The announce path reads the toggles synchronously from the bus.
+      // The announce and notify paths read the toggles synchronously from the bus.
       publishAnnouncements(next.announcements);
+      publishNotifyOnTurnComplete(next.notifyOnTurnComplete);
     } catch (error) {
       console.error(error);
     } finally {
@@ -585,6 +605,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
 
   const changeAnnouncement = (id: AnnouncementEventId, value: boolean): void => {
     void applyChange({ announcements: { [id]: value } });
+  };
+
+  const changeNotify = (value: boolean): void => {
+    void applyChange({ notifyOnTurnComplete: value });
   };
 
   const modelValue = settings?.model ? `${settings.model.provider}::${settings.model.modelId}` : "";
@@ -620,10 +644,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
             <button
               className="tab"
               role="tab"
-              aria-selected={tab === "announcements"}
-              onClick={() => setTab("announcements")}
+              aria-selected={tab === "notifications"}
+              onClick={() => setTab("notifications")}
             >
-              Announcements
+              Notifications
             </button>
           </div>
 
@@ -672,9 +696,14 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
                 </select>
               </label>
             </div>
-          ) : tab === "announcements" ? (
+          ) : tab === "notifications" ? (
             settings && (
-              <AnnouncementSettings settings={settings} saving={saving} onChange={changeAnnouncement} />
+              <NotificationSettings
+                settings={settings}
+                saving={saving}
+                onChange={changeAnnouncement}
+                onNotifyChange={changeNotify}
+              />
             )
           ) : (
             <ProviderSettings

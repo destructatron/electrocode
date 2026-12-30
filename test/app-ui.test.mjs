@@ -575,7 +575,7 @@ describe.skipIf(configured.length === 0)("settings", () => {
       { awaitPromise: true, timeout: 60_000 }
     );
     expect(opened.err).toBeUndefined();
-    expect(opened.tabs).toEqual(["Defaults", "Providers", "Announcements"]);
+    expect(opened.tabs).toEqual(["Defaults", "Providers", "Notifications"]);
 
     // 2. choose a default model and thinking level
     const picked = await app.evaluate(
@@ -677,11 +677,11 @@ describe.skipIf(configured.length === 0)("settings", () => {
   });
 });
 
-// The announcement toggles need no configured provider — they only touch
-// settings. The test restores the toggle it flips, so the seeded settings
-// survive the run.
-describe("announcement settings", () => {
-  it("toggles persist through the Announcements tab", {
+// The announcement and notification toggles need no configured provider — they
+// only touch settings. The test restores every toggle it flips, so the seeded
+// settings survive the run.
+describe("notification settings", () => {
+  it("toggles persist through the Notifications tab", {
     timeout: 120_000
   }, async () => {
     const result = await app.evaluate(
@@ -693,8 +693,8 @@ describe("announcement settings", () => {
             if (document.querySelector('[role="dialog"][aria-label="Settings"]')) break;
             await sleep(500);
           }
-          const annTab = pickBtn("Announcements");
-          if (!annTab) return { err: "Announcements tab missing" };
+          const annTab = pickBtn("Notifications");
+          if (!annTab) return { err: "Notifications tab missing" };
           annTab.click();
           await sleep(300);
           const boxes = [...document.querySelectorAll('[role="dialog"] input[type="checkbox"]')];
@@ -710,16 +710,35 @@ describe("announcement settings", () => {
           box.click();
           await sleep(600);
           const on = await window.electrocode.settings.get();
+          // The system-notification toggle lives on the same tab and persists
+          // the same way; flip it off and back so the seeded settings survive.
+          const notifyBox = findBox("Notify when an agent turn finishes");
+          if (!notifyBox) return { err: "notification checkbox missing", count: boxes.length };
+          const notifyBefore = notifyBox.checked;
+          notifyBox.click();
+          await sleep(600);
+          const notifyOff = await window.electrocode.settings.get();
+          notifyBox.click();
+          await sleep(600);
+          const notifyOn = await window.electrocode.settings.get();
           pickBtn("Close").click();
-          return { before, count: boxes.length, off: off.announcements.toolResults, on: on.announcements.toolResults };
+          return {
+            before, count: boxes.length,
+            off: off.announcements.toolResults, on: on.announcements.toolResults,
+            notifyBefore, notifyOff: notifyOff.notifyOnTurnComplete, notifyOn: notifyOn.notifyOnTurnComplete
+          };
         })()`,
       { awaitPromise: true, timeout: 60_000 }
     );
     expect(result.err).toBeUndefined();
-    expect(result.count).toBe(8);
+    // 8 live-region events + the turn-complete system notification toggle.
+    expect(result.count).toBe(9);
     expect(result.before).toBe(true);
     expect(result.off).toBe(false);
     expect(result.on).toBe(true);
+    expect(result.notifyBefore).toBe(true);
+    expect(result.notifyOff).toBe(false);
+    expect(result.notifyOn).toBe(true);
   });
 });
 

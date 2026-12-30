@@ -24,7 +24,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   model: null,
   thinkingLevel: null,
   webSearchProvider: null,
-  announcements: defaultAnnouncements()
+  announcements: defaultAnnouncements(),
+  notifyOnTurnComplete: true
 };
 
 function settingsPath(dataDir: string): string {
@@ -73,6 +74,10 @@ export function normalizeSettings(raw: unknown): AppSettings {
       if (typeof toggle === "boolean") out.announcements[id as AnnouncementEventId] = toggle;
     }
   }
+
+  if (typeof value.notifyOnTurnComplete === "boolean") {
+    out.notifyOnTurnComplete = value.notifyOnTurnComplete;
+  }
   return out;
 }
 
@@ -100,6 +105,10 @@ export function applyPatch(current: AppSettings, patch: SettingsPatch): AppSetti
     thinkingLevel: patch.thinkingLevel !== undefined ? patch.thinkingLevel : current.thinkingLevel,
     webSearchProvider:
       patch.webSearchProvider !== undefined ? patch.webSearchProvider : current.webSearchProvider,
-    announcements: { ...current.announcements, ...(patch.announcements ?? {}) }
+    announcements: { ...current.announcements, ...(patch.announcements ?? {}) },
+    notifyOnTurnComplete:
+      patch.notifyOnTurnComplete !== undefined
+        ? patch.notifyOnTurnComplete
+        : current.notifyOnTurnComplete
   };
 }

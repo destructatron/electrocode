@@ -22,6 +22,9 @@ function allOn(): Record<string, boolean> {
   return out;
 }
 
+/** The turn-complete notification is on by default. */
+const NOTIFY = { notifyOnTurnComplete: true };
+
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), `electrocode-settings-${randomUUID()}`));
 }
@@ -34,7 +37,8 @@ describe("settings persistence", () => {
         model: null,
         thinkingLevel: null,
         webSearchProvider: null,
-        announcements: allOn()
+        announcements: allOn(),
+        ...NOTIFY
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -48,7 +52,8 @@ describe("settings persistence", () => {
         model: { provider: "omlx", modelId: "some-model" },
         thinkingLevel: "medium" as const,
         webSearchProvider: null,
-        announcements: { ...allOn(), toolResults: false }
+        announcements: { ...allOn(), toolResults: false },
+        ...NOTIFY
       };
       const saved = saveSettings(dir, settings);
       expect(saved).toEqual(settings);
@@ -76,14 +81,26 @@ describe("settings persistence", () => {
       model: null,
       thinkingLevel: null,
       webSearchProvider: null,
-      announcements: allOn()
+      announcements: allOn(),
+      ...NOTIFY
     });
     expect(normalizeSettings({ model: null, thinkingLevel: null })).toEqual({
       model: null,
       thinkingLevel: null,
       webSearchProvider: null,
-      announcements: allOn()
+      announcements: allOn(),
+      ...NOTIFY
     });
+  });
+
+  it("normalizes the turn-complete notification toggle", () => {
+    expect(normalizeSettings({}).notifyOnTurnComplete).toBe(true);
+    expect(normalizeSettings({ notifyOnTurnComplete: false }).notifyOnTurnComplete).toBe(false);
+    expect(normalizeSettings({ notifyOnTurnComplete: "yes" }).notifyOnTurnComplete).toBe(true);
+    expect(applyPatch(DEFAULT_SETTINGS, { notifyOnTurnComplete: false }).notifyOnTurnComplete).toBe(
+      false
+    );
+    expect(applyPatch(DEFAULT_SETTINGS, {}).notifyOnTurnComplete).toBe(true);
   });
 
   it("normalizes announcement toggles", () => {
@@ -115,7 +132,8 @@ describe("settings persistence", () => {
       model: { provider: "p", modelId: "m" } as const,
       thinkingLevel: "low" as const,
       webSearchProvider: "duckduckgo" as const,
-      announcements: allOn()
+      announcements: allOn(),
+      ...NOTIFY
     };
     expect(applyPatch(current, {})).toEqual(current);
     expect(applyPatch(current, { model: null }).model).toBeNull();

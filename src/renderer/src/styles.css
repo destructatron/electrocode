@@ -702,6 +702,11 @@ label.field textarea {
   overflow-y: auto;
 }
 
+.modal-body h3 {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
 .modal-footer {
   padding: 12px 18px;
   border-top: 1px solid var(--border);

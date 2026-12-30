@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { ipc } from "@shared/ipc.js";
 import type { ElectronApi } from "@shared/api.js";
-import type { ChatViewState, EntryPage, LoginEvent } from "@shared/ipc.js";
+import type { ChatViewState, EntryPage, LoginEvent, NotificationRequest } from "@shared/ipc.js";
 
 export type { ElectronApi };
 
@@ -43,6 +43,9 @@ const api: ElectronApi = {
     customAdd: (input) => ipcRenderer.invoke(ipc.providersCustomAdd, input),
     customRemove: (id) => ipcRenderer.invoke(ipc.providersCustomRemove, id),
     customPatch: (id, patch) => ipcRenderer.invoke(ipc.providersCustomPatch, id, patch)
+  },
+  notifications: {
+    show: (request: NotificationRequest) => ipcRenderer.invoke(ipc.notificationsShow, request)
   },
   dialog: {
     pickDir: () => ipcRenderer.invoke(ipc.dialogPickDir)

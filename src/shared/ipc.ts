@@ -218,6 +218,24 @@ export type AnnouncementEventId = (typeof ANNOUNCEMENT_EVENTS)[number];
 /** Per-event live-region toggles; a missing key means on. */
 export type AnnouncementSettings = Partial<Record<AnnouncementEventId, boolean>>;
 
+/**
+ * An OS notification the renderer asks main to post. The renderer only knows
+ * *what* happened in a turn; main owns the window and decides whether the
+ * notification is wanted (see NotificationOutcome).
+ */
+export type NotificationRequest = {
+  title: string;
+  body: string;
+};
+
+/**
+ * Why main did or didn't post a notification. `focused` is the normal
+ * suppression: the user is looking at the app, so the OS would only interrupt
+ * them. `test-run` is a driven test instance (the marker switch), which must
+ * never pop notifications on the developer's desktop.
+ */
+export type NotificationOutcome = "shown" | "focused" | "unsupported" | "test-run";
+
 /** App-wide defaults, persisted to settings.json in the app's data dir. */
 export type AppSettings = {
   /** Default model for new sessions; null = no default (choose per session). */
@@ -232,6 +250,13 @@ export type AppSettings = {
   webSearchProvider: string | null;
   /** Which live-region events fire; missing keys default to on. */
   announcements: AnnouncementSettings;
+  /**
+   * Post an OS notification when an agent turn ends — but only while the app's
+   * window is not focused. This is separate from the announcement toggles:
+   * those are the screen-reader live region, this is the desktop notification
+   * center for when you are not looking at the app.
+   */
+  notifyOnTurnComplete: boolean;
 };
 
 export type SettingsPatch = Omit<Partial<AppSettings>, "announcements"> & {
@@ -302,6 +327,8 @@ export const ipc = {
   agentsMdStatus: "electrocode:agents-md:status",
   // skills
   skillsStatus: "electrocode:skills:status",
+  // notifications
+  notificationsShow: "electrocode:notifications:show",
   // misc
   dialogPickDir: "electrocode:dialog:pick-dir",
   shellOpenExternal: "electrocode:shell:open-external",

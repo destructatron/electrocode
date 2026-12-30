@@ -21,3 +21,18 @@ export function publishAnnouncements(settings: AnnouncementSettings): void {
 export function currentAnnouncements(): AnnouncementSettings {
   return current;
 }
+
+// The turn-complete notification toggle lives here for the same reason the
+// announcement toggles do: the notify path reads it synchronously at the
+// moment a turn ends, so the settings panel only has to publish.
+let notifyOnTurnComplete = true;
+
+export function publishNotifyOnTurnComplete(enabled: boolean): void {
+  notifyOnTurnComplete = enabled;
+}
+
+/** Whether a finished turn should ask for an OS notification. On before the
+ *  first settings load — matching the persisted default. */
+export function currentNotifyOnTurnComplete(): boolean {
+  return notifyOnTurnComplete;
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.js";
 import { liveRegionPush, liveRegionClear, useProviders } from "./hooks.js";
 import { useLiveRegionMessages } from "./live-region.js";
-import { publishAnnouncements } from "./settings-bus.js";
+import { publishAnnouncements, publishNotifyOnTurnComplete } from "./settings-bus.js";
 import { Sidebar } from "./Sidebar.js";
 import { ChatView } from "./ChatView.js";
 import { SettingsPanel } from "./SettingsPanel.js";
@@ -32,12 +32,16 @@ export function App(): React.JSX.Element {
   const [showSettings, setShowSettings] = useState(false);
   const { providers } = useProviders();
 
-  // The announcement toggles feed the announce path synchronously; load them
-  // once at startup (the settings panel republishes on every change).
+  // The announcement toggles and the notification toggle feed the announce /
+  // notify paths synchronously; load them once at startup (the settings panel
+  // republishes on every change).
   useEffect(() => {
     api.settings
       .get()
-      .then((settings) => publishAnnouncements(settings.announcements))
+      .then((settings) => {
+        publishAnnouncements(settings.announcements);
+        publishNotifyOnTurnComplete(settings.notifyOnTurnComplete);
+      })
       .catch((error: unknown) => console.error("[electrocode] settings load failed", error));
   }, []);
 

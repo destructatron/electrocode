@@ -36,8 +36,12 @@ src/main/        Electron main process
   db.ts            raw-SQL session deletion (electron-free module)
   agents-md.ts     AGENTS.md discovery + system-prompt section (electron-free)
   settings.ts      app-wide defaults: load/save/normalize settings.json — default
-                   model, thinking level, web search provider, and the live-region
-                   announcement toggles (electron-free)
+                   model, thinking level, web search provider, the live-region
+                   announcement toggles, and the turn-complete notification toggle
+                   (electron-free)
+  notifications.ts when a finished turn earns a desktop notification: a focused
+                   window suppresses it, a test run never posts (electron-free;
+                   index.ts supplies focus/support and does the posting)
   provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins), and `ASSUMED_MAX_TOKENS` (32768) is the output cap for models whose `/models` response states none — `max_model_len` is only ever the context window
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
   external-url.ts  scheme allowlist for links handed to the OS browser (electron-free)
@@ -56,14 +60,18 @@ src/main/        Electron main process
                    skills.status IPC → the header badge (electron-free)
 src/preload/     contextBridge -> window.electrocode (the ElectronApi)
 src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
-                 SettingsPanel (defaults + providers + announcements, incl. the
+                 SettingsPanel (defaults + providers + notifications, incl. the
                  login dialog), providers-bus.ts (shared provider list: every
                  useProviders() subscriber sees one list, so a settings refresh
                  updates the session model menu without a restart),
-                 settings-bus.ts (shared announcement toggles: the announce path
-                 reads them synchronously, so the settings panel just publishes)
+                 settings-bus.ts (shared announcement + notification toggles: the
+                 announce/notify paths read them synchronously, so the settings
+                 panel just publishes), notify.ts (the turn-complete
+                 notification's wording, from the same summarizers as the
+                 live region)
 src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
-test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
+test/            vitest: unit (announce, live-region, notify, notifications,
+                   pi-config, db-delete, settings,
                    web-tools, provider-build, models-store, subagent, skills,
                    external-url, tool-path, model-capabilities, image-processor),
                    integration (runtime, model,
@@ -371,6 +379,20 @@ The screen and the accessibility tree must always show the *same* state:
   synchronously from `settings-bus.ts` at announce time. Failed tool results, failed or
   truncated assistant responses, and run failures bypass the toggles — a silenced error
   is a swallowed error. Keep new announcement kinds gated except when they are failures.
+- **The turn-complete desktop notification is renderer wording, main gating.**
+  When the run slot disappears (`before.run && !after.run`), `useChat` asks
+  `notify.ts` for the text — it reuses `assistantSummary`/`runFailureReason`, so the
+  notification never reads as a success when the response failed, and a collapsed
+  reasoning trace never leaks — and sends it over `notifications.show`. Main
+  (`notifications.ts` → `index.ts`) decides whether to post: **a focused window
+  suppresses it** (the point is to reach someone who is not looking), an
+  unsupported platform reports instead of failing quietly, and a test run never
+  posts. Keep the focus check in main: it owns the window (minimized/hidden
+  count as unfocused), and the renderer must stay free of window state. Only the
+  watched session notifies — the runtime watches one conversation at a time.
+  `settings.notifyOnTurnComplete` (on by default, Settings → Notifications) gates
+  the whole feature; it is separate from the announcement toggles, which are the
+  live region.
 - **Web search is provider-pluggable, not DuckDuckGo.** `web-tools.ts` exposes
   a `WebSearchProvider` registry (`registerWebSearchProvider` / `createWebSearchProvider`);
   DuckDuckGo is registered as the default because it needs no key. To add a

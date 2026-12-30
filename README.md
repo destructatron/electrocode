@@ -52,8 +52,15 @@ database before it is shown, so sessions survive crashes and restarts.
   accessible name.
 - **Settings** (from the sidebar): the default model and default thinking
   level that new sessions start with — each session can still override both
-  from its own screen — plus the provider management below. Changes persist
+  from its own screen — the provider management below, and how you get told
+  when the agent finishes (the **Notifications** tab). Changes persist
   to `settings.json` in the app's data dir and are reloaded on startup.
+- **Turn notifications**: when an agent turn ends and the Electrocode window
+  is *not* focused, the app posts a desktop notification carrying a summary of
+  the answer — or, when the run ended without one, why it failed. Clicking the
+  notification brings the app back. It covers the session you have open, it is
+  switched off from Settings → Notifications, and it never stands in for the
+  live-region announcements (a focused window is not interrupted).
 - **Providers** (in the settings panel): all pi-ai built-in providers plus
   - existing pi configuration: custom providers from `~/.pi/agent/models.json`
     and credentials from `~/.pi/agent/auth.json` are loaded automatically
@@ -123,6 +130,11 @@ npm run test:watch   # same, in watch mode
 - `test/live-region.test.ts` — the announcement bus: the rolling window, and
   the regression that one session's announcements (e.g. a deletion) never
   bleed into a later session.
+- `test/notify.test.ts` — the turn-complete notification's wording: the run
+  ending is the trigger (a queued follow-up that replaces the run is not), the
+  answer is summarized, and a collapsed reasoning trace never leaks.
+- `test/notifications.test.ts` — when a finished turn earns a desktop
+  notification: not while the window is focused, never from a test run.
 - `test/pi-config.test.ts` — reading pi's `models.json`/`auth.json` and the
   layered credential store (app credentials win; pi's file is never written).
 - `test/runtime.test.mjs` — the durable harness: create, watch, submit, scan.
