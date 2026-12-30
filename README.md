@@ -61,6 +61,12 @@ database before it is shown, so sessions survive crashes and restarts.
   notification brings the app back. It covers the session you have open, it is
   switched off from Settings → Notifications, and it never stands in for the
   live-region announcements (a focused window is not interrupted).
+  **macOS needs a code-signed app**: since Electron 42 notifications go through
+  UNNotification, which refuses an unsigned build with `UNErrorDomain error 1`
+  (and `Notification.isSupported()` still reports `true`). The app logs that
+  failure rather than swallowing it. An unsigned `npm start` and the unsigned
+  `identity: null` mac package both hit it — see **Packaging** below for the
+  two ways to sign.
 - **Providers** (in the settings panel): all pi-ai built-in providers plus
   - existing pi configuration: custom providers from `~/.pi/agent/models.json`
     and credentials from `~/.pi/agent/auth.json` are loaded automatically
@@ -108,6 +114,16 @@ npm run package:mac -- --universal    # one binary for both
   `xattr -dr com.apple.quarantine Electrocode.app`) to dismiss it. To ship
   signed builds, remove `identity: null` and provide a Developer ID
   certificate via the `CSC` / `CSC_KEY_PASSWORD` environment variables.
+- **Unsigned means no notifications on macOS.** UNNotification (Electron 42+)
+  only delivers from a signed app, so with `identity: null` the installed app
+  shows nothing when a turn finishes — it logs `UNErrorDomain error 1` instead.
+  Either ship a real Developer ID signature, or opt into ad-hoc signing with
+  `mac.identity: "-"` (electron-builder then signs explicitly; note an ad-hoc
+  signature changes on every build, so users may see a keychain prompt for the
+  app's Safe Storage item after each update). In development, sign the bundle
+  `electron .` runs with `npm run sign:dev` (or `npm run sign:dev -- "My Dev
+  Certificate"` for a self-signed certificate with a stable identity, which
+  keeps the keychain prompt from coming back after every `npm install`).
 - The icon is a single 1024px PNG (`build/icon.png`); electron-builder
   derives the platform icons (.icns/.ico/sized .png) from it. Regenerate it
   with `npm run icon` (`scripts/generate-icon.mjs`, dependency-free).

@@ -14,6 +14,7 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "icon": "node scripts/generate-icon.mjs",
+    "sign:dev": "node scripts/sign-dev-mac.mjs",
     "prepackage": "electron-vite build",
     "package": "electron-builder",
     "package:mac": "electron-builder --mac",

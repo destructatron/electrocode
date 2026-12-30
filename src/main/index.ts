@@ -86,6 +86,17 @@ function showNotification(request: NotificationRequest): NotificationOutcome {
       if (win.isMinimized()) win.restore();
       win.focus();
     });
+    // macOS (Electron 42+) posts through UNNotification, which refuses an
+    // unsigned app: show() does not throw, it emits `failed` (UNErrorDomain
+    // error 1) and Notification.isSupported() is still true. Without this
+    // handler the notification is silently dropped and the user is never told
+    // why the turn finished in silence.
+    notification.on("failed", (_event, error) => {
+      console.error(
+        "[electrocode] the system refused the notification (macOS needs a code-signed app):",
+        error
+      );
+    });
     notification.show();
     return "shown";
   } catch (error) {

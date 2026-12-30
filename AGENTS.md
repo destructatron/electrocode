@@ -393,6 +393,18 @@ The screen and the accessibility tree must always show the *same* state:
   `settings.notifyOnTurnComplete` (on by default, Settings → Notifications) gates
   the whole feature; it is separate from the announcement toggles, which are the
   live region.
+- **macOS delivers a notification only from a code-signed app.** Electron 42+
+  posts through UNNotification, which rejects an unsigned binary with
+  `UNErrorDomain error 1` — and `show()` does not throw: the `Notification`
+  object emits `failed`, while `Notification.isSupported()` still returns
+  `true`. So `showNotification` subscribes to `failed` and logs it; never drop
+  that handler, or the notification is silently dropped and the user is never
+  told their turn finished unheard. `npm start` (the unsigned Electron.app in
+  node_modules, linker-signed only) and the `identity: null` mac package both
+  hit this. `npm run sign:dev` (`scripts/sign-dev-mac.mjs`) re-signs the dev
+  bundle so the feature can be tested — an ad-hoc signature is enough, as long
+  as the linker-signed flag is gone; shipping needs a real identity or
+  `mac.identity: "-"`.
 - **Web search is provider-pluggable, not DuckDuckGo.** `web-tools.ts` exposes
   a `WebSearchProvider` registry (`registerWebSearchProvider` / `createWebSearchProvider`);
   DuckDuckGo is registered as the default because it needs no key. To add a
