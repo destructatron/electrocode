@@ -1,5 +1,20 @@
-import type { EntryView, EntryModelMessage, LiveView } from "@shared/ipc.js";
+import type {
+  AnnouncementEventId,
+  AnnouncementSettings,
+  EntryView,
+  EntryModelMessage,
+  LiveView
+} from "@shared/ipc.js";
 import { renderedMarkdownText } from "./markdown-text.js";
+
+/**
+ * Whether an announcement event fires. A missing key (or a missing record —
+ * callers and tests may pass neither) means on: settings silence chatter,
+ * never errors.
+ */
+function announced(announcements: AnnouncementSettings | null | undefined, id: AnnouncementEventId): boolean {
+  return announcements?.[id] !== false;
+}
 
 /** Extract plain text from a user/assistant content value (string or blocks). */
 export function contentText(content: unknown): string {
@@ -179,20 +194,30 @@ export function assistantSummary(entry: EntryView, visibleThinking = "", maxText
   return parts.length ? `${prefix}${parts.join(". ")}` : prefix ? prefix.trimEnd() : "Assistant responded";
 }
 
-/** Human summary of a new entry, for the live region. */
-export function announceEntry(entry: EntryView): string {
+/** Human summary of a new entry, for the live region. `announcements` gates
+ *  which events fire; failed/truncated responses always announce, whatever
+ *  the toggles say (a silenced error is a swallowed error). */
+export function announceEntry(
+  entry: EntryView,
+  announcements?: AnnouncementSettings | null
+): string {
   switch (entry.kind) {
     case "pi.user": {
+      if (!announced(announcements, "userMessages")) return "";
       // Rendered text, like the screen: no markdown syntax in the name.
       const text = renderedMarkdownText(userText(entry));
       return text ? `You: ${truncate(text, 200)}` : "You sent a message";
     }
     // New entries render with thinking collapsed, so the summary excludes
     // hidden thinking content (MessageItem adds it back when expanded).
+    // A failed or truncated response is a turn result, not chatter.
     case "pi.assistant":
+      if (!announced(announcements, "assistantMessages") && !assistantFailure(entry)) return "";
       return assistantSummary(entry);
     case "pi.tool-result": {
       const info = toolResultInfo(entry);
+      // Tool failures always announce — like the other failure paths.
+      if (!info.isError && !announced(announcements, "toolResults")) return "";
       if (info.isError) return `The ${info.toolName} tool failed: ${truncate(info.text, 200)}`;
       // The tool card shows its output, so the announcement includes a snippet.
       return info.text
@@ -200,9 +225,11 @@ export function announceEntry(entry: EntryView): string {
         : `The ${info.toolName} tool finished`;
     }
     case "pi.compaction":
-      return "Earlier conversation was summarized";
+      return announced(announcements, "contextChanges")
+        ? "Earlier conversation was summarized"
+        : "";
     case "pi.reset":
-      return "Context was reset";
+      return announced(announcements, "contextChanges") ? "Context was reset" : "";
     default:
       return "";
   }
@@ -245,30 +272,33 @@ function subagentSlotId(details: unknown): number | null {
   return typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null;
 }
 
-/** What changed in live state that deserves an announcement. */
+/** What changed in live state that deserves an announcement. `announcements`
+ *  gates the per-event toggles; a new run failure always announces. */
 export function announceLiveDelta(
   before: LiveView | undefined,
   after: LiveView | undefined,
-  onAnnounce: (text: string) => void
+  onAnnounce: (text: string) => void,
+  announcements?: AnnouncementSettings | null
 ): void {
   const beforeTools = new Map((before?.tools ?? []).map((t) => [t.callId, t]));
   for (const tool of after?.tools ?? []) {
     const prev = beforeTools.get(tool.callId);
     if (tool.status === "running" && prev?.status === "pending") {
-      onAnnounce(`Running the ${tool.name} tool`);
+      if (announced(announcements, "toolStarted")) onAnnounce(`Running the ${tool.name} tool`);
     } else if (
       tool.name === "subagent" &&
       subagentSlotId(tool.details) !== null &&
-      subagentSlotId(prev?.details) === null
+      subagentSlotId(prev?.details) === null &&
+      announced(announcements, "subagentStarted")
     ) {
       onAnnounce("Subagent session started — open it from the tool card");
     }
   }
   if (!before?.run && after?.run) {
-    onAnnounce("The assistant is working");
+    if (announced(announcements, "assistantWorking")) onAnnounce("The assistant is working");
   }
   if (before?.run && !after?.run) {
-    onAnnounce("The assistant finished working");
+    if (announced(announcements, "assistantFinished")) onAnnounce("The assistant finished working");
   }
   const beforeFailure = before?.runFailure?.reason;
   const afterFailure = after?.runFailure?.reason;

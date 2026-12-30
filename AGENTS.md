@@ -35,7 +35,9 @@ src/main/        Electron main process
   pi-config.ts     reads ~/.pi/agent/{models.json,auth.json}, LayeredCredentialStore
   db.ts            raw-SQL session deletion (electron-free module)
   agents-md.ts     AGENTS.md discovery + system-prompt section (electron-free)
-  settings.ts      app-wide defaults: load/save/normalize settings.json (electron-free)
+  settings.ts      app-wide defaults: load/save/normalize settings.json — default
+                   model, thinking level, web search provider, and the live-region
+                   announcement toggles (electron-free)
   provider-build.ts shared provider construction (runtime + test helpers, electron-free); custom providers normalize their base URL (OpenAI-family gets /v1), fetch /models on refresh, keyless providers resolve as configured, and the user's per-provider reasoning flag applies to fetched models (an explicit /models response statement wins), and `ASSUMED_MAX_TOKENS` (32768) is the output cap for models whose `/models` response states none — `max_model_len` is only ever the context window
   models-store.ts  file-backed ModelsStore for fetched model lists (model-catalog.json, electron-free)
   external-url.ts  scheme allowlist for links handed to the OS browser (electron-free)
@@ -54,10 +56,12 @@ src/main/        Electron main process
                    skills.status IPC → the header badge (electron-free)
 src/preload/     contextBridge -> window.electrocode (the ElectronApi)
 src/renderer/    React UI: App, Sidebar, ChatView, MessageItem, Markdown,
-                 SettingsPanel (defaults + providers, incl. the login dialog),
-                 providers-bus.ts (shared provider list: every useProviders()
-                 subscriber sees one list, so a settings refresh updates the
-                 session model menu without a restart)
+                 SettingsPanel (defaults + providers + announcements, incl. the
+                 login dialog), providers-bus.ts (shared provider list: every
+                 useProviders() subscriber sees one list, so a settings refresh
+                 updates the session model menu without a restart),
+                 settings-bus.ts (shared announcement toggles: the announce path
+                 reads them synchronously, so the settings panel just publishes)
 src/shared/      ipc.ts (channel names + wire types), api.ts (ElectronApi)
 test/            vitest: unit (announce, live-region, pi-config, db-delete, settings,
                    web-tools, provider-build, models-store, subagent, skills,
@@ -361,6 +365,12 @@ The screen and the accessibility tree must always show the *same* state:
   in `Runtime.createSession`; per-session changes (chat header) override them
   afterwards. Don't make the renderer own the defaults — main is the single
   source of truth.
+- **Live-region announcements are user-configurable, but errors are not.**
+  `settings.announcements` (per `ANNOUNCEMENT_EVENTS` in `shared/ipc.ts`) gates the
+  entry and live-delta announcements in `announce.ts`; the renderer reads the toggles
+  synchronously from `settings-bus.ts` at announce time. Failed tool results, failed or
+  truncated assistant responses, and run failures bypass the toggles — a silenced error
+  is a swallowed error. Keep new announcement kinds gated except when they are failures.
 - **Web search is provider-pluggable, not DuckDuckGo.** `web-tools.ts` exposes
   a `WebSearchProvider` registry (`registerWebSearchProvider` / `createWebSearchProvider`);
   DuckDuckGo is registered as the default because it needs no key. To add a

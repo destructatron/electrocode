@@ -575,7 +575,7 @@ describe.skipIf(configured.length === 0)("settings", () => {
       { awaitPromise: true, timeout: 60_000 }
     );
     expect(opened.err).toBeUndefined();
-    expect(opened.tabs).toEqual(["Defaults", "Providers"]);
+    expect(opened.tabs).toEqual(["Defaults", "Providers", "Announcements"]);
 
     // 2. choose a default model and thinking level
     const picked = await app.evaluate(
@@ -674,6 +674,52 @@ describe.skipIf(configured.length === 0)("settings", () => {
     expect(restored.err).toBeUndefined();
     expect(restored.model).toBe(picked.model);
     expect(restored.thinking).toBe("medium");
+  });
+});
+
+// The announcement toggles need no configured provider — they only touch
+// settings. The test restores the toggle it flips, so the seeded settings
+// survive the run.
+describe("announcement settings", () => {
+  it("toggles persist through the Announcements tab", {
+    timeout: 120_000
+  }, async () => {
+    const result = await app.evaluate(
+      `(async () => {
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const pickBtn = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t);
+          pickBtn("Settings").click();
+          for (let i = 0; i < 120; i++) {
+            if (document.querySelector('[role="dialog"][aria-label="Settings"]')) break;
+            await sleep(500);
+          }
+          const annTab = pickBtn("Announcements");
+          if (!annTab) return { err: "Announcements tab missing" };
+          annTab.click();
+          await sleep(300);
+          const boxes = [...document.querySelectorAll('[role="dialog"] input[type="checkbox"]')];
+          if (boxes.length === 0) return { err: "no announcement checkboxes" };
+          const findBox = (text) => [...document.querySelectorAll('[role="dialog"] label')]
+            .find((l) => l.textContent.includes(text))?.querySelector('input[type="checkbox"]');
+          const box = findBox("Tool results");
+          if (!box) return { err: "Tool results checkbox missing", count: boxes.length };
+          const before = box.checked;
+          box.click();
+          await sleep(600);
+          const off = await window.electrocode.settings.get();
+          box.click();
+          await sleep(600);
+          const on = await window.electrocode.settings.get();
+          pickBtn("Close").click();
+          return { before, count: boxes.length, off: off.announcements.toolResults, on: on.announcements.toolResults };
+        })()`,
+      { awaitPromise: true, timeout: 60_000 }
+    );
+    expect(result.err).toBeUndefined();
+    expect(result.count).toBe(8);
+    expect(result.before).toBe(true);
+    expect(result.off).toBe(false);
+    expect(result.on).toBe(true);
   });
 });
 

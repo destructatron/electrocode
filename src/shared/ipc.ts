@@ -197,6 +197,27 @@ export type NewSessionOptions = {
 /** Thinking levels the ui offers; "off" disables reasoning. */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
 
+/**
+ * The live-region announcements a user can switch off. Failure events
+ * (failed tool results, failed/truncated assistant responses, run failures)
+ * are NOT in this list — they are always announced, so a setting can silence
+ * chatter but never swallow an error.
+ */
+export const ANNOUNCEMENT_EVENTS = [
+  "userMessages",
+  "assistantMessages",
+  "assistantWorking",
+  "assistantFinished",
+  "toolStarted",
+  "toolResults",
+  "subagentStarted",
+  "contextChanges"
+] as const;
+export type AnnouncementEventId = (typeof ANNOUNCEMENT_EVENTS)[number];
+
+/** Per-event live-region toggles; a missing key means on. */
+export type AnnouncementSettings = Partial<Record<AnnouncementEventId, boolean>>;
+
 /** App-wide defaults, persisted to settings.json in the app's data dir. */
 export type AppSettings = {
   /** Default model for new sessions; null = no default (choose per session). */
@@ -209,9 +230,14 @@ export type AppSettings = {
    * providers like tavily/firecrawl register there.
    */
   webSearchProvider: string | null;
+  /** Which live-region events fire; missing keys default to on. */
+  announcements: AnnouncementSettings;
 };
 
-export type SettingsPatch = Partial<AppSettings>;
+export type SettingsPatch = Omit<Partial<AppSettings>, "announcements"> & {
+  /** Per-event toggles; merged over the current values (absent keys unchanged). */
+  announcements?: AnnouncementSettings;
+};
 
 export type ChatSendOptions = {
   conversationId: string;

@@ -9,6 +9,7 @@ import type {
 } from "@shared/ipc.js";
 import { announceEntry, announceLiveDelta } from "./announce.js";
 import { liveRegionPush, liveRegionClear, onLiveRegion } from "./live-region.js";
+import { currentAnnouncements } from "./settings-bus.js";
 import { publishProviders, onProviders, currentProviders } from "./providers-bus.js";
 
 export { liveRegionPush, liveRegionClear, onLiveRegion };
@@ -127,13 +128,13 @@ export function useChat(sessionId: number | null): ChatState {
             seen.current.add(entry.id);
             if (!announcedIds.current.has(entry.id)) {
               announcedIds.current.add(entry.id);
-              const text = announceEntry(entry);
+              const text = announceEntry(entry, currentAnnouncements());
               if (text) announce(text);
             }
           }
         }
       }
-      announceLiveDelta(prevLive.current, next.live, announce);
+      announceLiveDelta(prevLive.current, next.live, announce, currentAnnouncements());
       prevLive.current = next.live;
       setState(next);
       setHistory((prev) => {

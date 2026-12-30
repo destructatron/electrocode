@@ -307,6 +307,81 @@ describe("announceLiveDelta", () => {
   });
 });
 
+describe("announcement gating", () => {
+  // A failed assistant entry: a turn result, not chatter — always announced.
+  const failedAssistant = (stopReason: string): any => ({
+    id: 9,
+    kind: "pi.assistant",
+    createdAt: 0,
+    updatedAt: 0,
+    model: [{ role: "assistant", content: [], stopReason }]
+  });
+
+  it("silences the toggled-off entry announcements", () => {
+    const off = { userMessages: false, assistantMessages: false, toolResults: false, contextChanges: false };
+    expect(announceEntry(user("hi"), off)).toBe("");
+    expect(announceEntry(assistant([textBlock("answer")]), off)).toBe("");
+    expect(announceEntry(toolResult("read", "file body"), off)).toBe("");
+    expect(announceEntry({ id: 4, kind: "pi.compaction" } as any, off)).toBe("");
+    expect(announceEntry({ id: 5, kind: "pi.reset" } as any, off)).toBe("");
+  });
+
+  it("never silences a failed assistant response", () => {
+    const off = { assistantMessages: false };
+    for (const stopReason of ["error", "aborted", "length"]) {
+      expect(announceEntry(failedAssistant(stopReason), off)).not.toBe("");
+    }
+  });
+
+  it("never silences a failed tool result", () => {
+    expect(announceEntry(toolResult("bash", "boom", true), { toolResults: false })).toBe(
+      "The bash tool failed: boom"
+    );
+  });
+
+  it("treats missing keys and a missing record as on", () => {
+    expect(announceEntry(user("hi"), {})).toBe("You: hi");
+    expect(announceEntry(user("hi"), undefined)).toBe("You: hi");
+    expect(announceEntry(user("hi"), { userMessages: true })).toBe("You: hi");
+  });
+
+  it("gates the live-state announcements independently", () => {
+    const seen: string[] = [];
+    announceLiveDelta(
+      undefined,
+      {
+        run: true,
+        tools: [{ callId: "1", name: "subagent", status: "running", details: { conversationId: 42 } }]
+      } as any,
+      (t) => seen.push(t),
+      { assistantWorking: false, toolStarted: false, subagentStarted: false }
+    );
+    expect(seen).toEqual([]);
+    seen.length = 0;
+    // run failures announce regardless of the toggles
+    announceLiveDelta(
+      { run: true } as any,
+      { run: false, runFailure: { reason: "model_error" } } as any,
+      (t) => seen.push(t),
+      { assistantFinished: false }
+    );
+    expect(seen).toEqual(["The run ended without an answer: the model returned an error"]);
+  });
+
+  it("honors each live-state toggle individually", () => {
+    const seen: string[] = [];
+    announceLiveDelta(
+      { tools: [{ callId: "1", name: "bash", status: "pending" }] } as any,
+      { tools: [{ callId: "1", name: "bash", status: "running" }] } as any,
+      (t) => seen.push(t),
+      { toolStarted: false }
+    );
+    expect(seen).toEqual([]);
+    announceLiveDelta(undefined, { run: true } as any, (t) => seen.push(t), { assistantFinished: false });
+    expect(seen).toEqual(["The assistant is working"]);
+  });
+});
+
 describe("toolResultInfo", () => {
   it("reads settled details from the model message", () => {
     // pi-durable's appendToolResult puts a result's details on the message;

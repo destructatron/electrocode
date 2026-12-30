@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { api } from "./api.js";
 import { liveRegionPush, liveRegionClear, useProviders } from "./hooks.js";
 import { useLiveRegionMessages } from "./live-region.js";
+import { publishAnnouncements } from "./settings-bus.js";
 import { Sidebar } from "./Sidebar.js";
 import { ChatView } from "./ChatView.js";
 import { SettingsPanel } from "./SettingsPanel.js";
@@ -29,6 +31,15 @@ export function App(): React.JSX.Element {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const { providers } = useProviders();
+
+  // The announcement toggles feed the announce path synchronously; load them
+  // once at startup (the settings panel republishes on every change).
+  useEffect(() => {
+    api.settings
+      .get()
+      .then((settings) => publishAnnouncements(settings.announcements))
+      .catch((error: unknown) => console.error("[electrocode] settings load failed", error));
+  }, []);
 
   const announce = useCallback((text: string) => {
     liveRegionPush(text);

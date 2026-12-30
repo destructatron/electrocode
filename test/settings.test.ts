@@ -13,6 +13,14 @@ import {
   normalizeSettings,
   saveSettings
 } from "../src/main/settings.js";
+import { ANNOUNCEMENT_EVENTS } from "../src/shared/ipc.js";
+
+/** Every announcement on — the default shape. */
+function allOn(): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const id of ANNOUNCEMENT_EVENTS) out[id] = true;
+  return out;
+}
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), `electrocode-settings-${randomUUID()}`));
@@ -25,7 +33,8 @@ describe("settings persistence", () => {
       expect(loadSettings(dir)).toEqual({
         model: null,
         thinkingLevel: null,
-        webSearchProvider: null
+        webSearchProvider: null,
+        announcements: allOn()
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -38,7 +47,8 @@ describe("settings persistence", () => {
       const settings = {
         model: { provider: "omlx", modelId: "some-model" },
         thinkingLevel: "medium" as const,
-        webSearchProvider: null
+        webSearchProvider: null,
+        announcements: { ...allOn(), toolResults: false }
       };
       const saved = saveSettings(dir, settings);
       expect(saved).toEqual(settings);
@@ -65,13 +75,28 @@ describe("settings persistence", () => {
     expect(normalizeSettings("junk")).toEqual({
       model: null,
       thinkingLevel: null,
-      webSearchProvider: null
+      webSearchProvider: null,
+      announcements: allOn()
     });
     expect(normalizeSettings({ model: null, thinkingLevel: null })).toEqual({
       model: null,
       thinkingLevel: null,
-      webSearchProvider: null
+      webSearchProvider: null,
+      announcements: allOn()
     });
+  });
+
+  it("normalizes announcement toggles", () => {
+    expect(normalizeSettings({ announcements: { toolResults: false } }).announcements).toEqual({
+      ...allOn(),
+      toolResults: false
+    });
+    // Unknown ids and non-boolean values are dropped; the rest default on.
+    expect(
+      normalizeSettings({ announcements: { bogus: false, toolStarted: "no", userMessages: true } })
+        .announcements
+    ).toEqual({ ...allOn(), userMessages: true });
+    expect(normalizeSettings({ announcements: "junk" }).announcements).toEqual(allOn());
   });
 
   it("validates the web search provider against the registry", () => {
@@ -89,7 +114,8 @@ describe("settings persistence", () => {
     const current = {
       model: { provider: "p", modelId: "m" } as const,
       thinkingLevel: "low" as const,
-      webSearchProvider: "duckduckgo" as const
+      webSearchProvider: "duckduckgo" as const,
+      announcements: allOn()
     };
     expect(applyPatch(current, {})).toEqual(current);
     expect(applyPatch(current, { model: null }).model).toBeNull();
@@ -97,5 +123,13 @@ describe("settings persistence", () => {
     expect(applyPatch(current, { thinkingLevel: "high" }).thinkingLevel).toBe("high");
     expect(applyPatch(current, { thinkingLevel: "high" }).model).toEqual({ provider: "p", modelId: "m" });
     expect(applyPatch(current, { webSearchProvider: null }).webSearchProvider).toBeNull();
+  });
+
+  it("merges announcement patches over current toggles", () => {
+    const current = { ...DEFAULT_SETTINGS, announcements: { ...allOn(), toolResults: false } };
+    const patched = applyPatch(current, { announcements: { toolResults: true, toolStarted: false } });
+    expect(patched.announcements).toEqual({ ...allOn(), toolStarted: false });
+    // An absent announcements key changes nothing.
+    expect(applyPatch(current, {}).announcements).toEqual(current.announcements);
   });
 });

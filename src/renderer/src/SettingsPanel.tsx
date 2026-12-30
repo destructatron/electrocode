@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.js";
 import { useProviders } from "./hooks.js";
+import { publishAnnouncements } from "./settings-bus.js";
+import { ANNOUNCEMENT_EVENTS } from "@shared/ipc.js";
 import type {
+  AnnouncementEventId,
   AppSettings,
   LoginPrompt,
   ModelRef,
   ProviderInfo,
   ProviderRefreshResult,
+  SettingsPatch,
   ThinkingLevel
 } from "@shared/ipc.js";
 
@@ -484,14 +488,57 @@ function ProviderSettings({
   );
 }
 
+/** What each announcement reads as in the live region, for the settings UI. */
+const ANNOUNCEMENT_LABELS: Record<AnnouncementEventId, string> = {
+  userMessages: "Your sent messages (“You: …”)",
+  assistantMessages: "Assistant replies (each response's summary)",
+  assistantWorking: "The assistant starts working (“The assistant is working”)",
+  assistantFinished: "The assistant finishes (“The assistant finished working”)",
+  toolStarted: "Tools starting (“Running the read tool”)",
+  toolResults: "Tool results (“The read tool returned: …”)",
+  subagentStarted: "Subagent sessions starting",
+  contextChanges: "Context summarized or reset"
+};
+
+function AnnouncementSettings({
+  settings,
+  saving,
+  onChange
+}: {
+  settings: AppSettings;
+  saving: boolean;
+  onChange: (id: AnnouncementEventId, value: boolean) => void;
+}): React.JSX.Element {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <p className="hint">
+        Choose which events are read out in the live region while the agent works.
+        Failed tool calls, failed responses and run errors are always announced.
+      </p>
+      {ANNOUNCEMENT_EVENTS.map((id) => (
+        <label key={id} className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={settings.announcements[id] !== false}
+            disabled={saving}
+            onChange={(e) => onChange(id, e.target.checked)}
+          />
+          <span>{ANNOUNCEMENT_LABELS[id]}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 /**
- * App-wide settings: per-session defaults (model, thinking level) and the
- * provider management that used to live on the session screen. Changes are
- * persisted in the app's data dir and reloaded on startup.
+ * App-wide settings: per-session defaults (model, thinking level), the
+ * provider management that used to live on the session screen, and the live
+ * region's announcement toggles. Changes are persisted in the app's data dir
+ * and reloaded on startup.
  */
 export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { providers, reload, refreshDynamic } = useProviders();
-  const [tab, setTab] = useState<"defaults" | "providers">("defaults");
+  const [tab, setTab] = useState<"defaults" | "providers" | "announcements">("defaults");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loginFor, setLoginFor] = useState<ProviderInfo | null>(null);
   const [saving, setSaving] = useState(false);
@@ -506,16 +553,14 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
     };
   }, []);
 
-  const changeModel = async (value: string): Promise<void> => {
+  const applyChange = async (patch: SettingsPatch): Promise<void> => {
     if (saving) return;
     setSaving(true);
     try {
-      let model: ModelRef | null = null;
-      if (value) {
-        const [provider, modelId] = value.split("::");
-        model = { provider, modelId };
-      }
-      setSettings(await api.settings.set({ model }));
+      const next = await api.settings.set(patch);
+      setSettings(next);
+      // The announce path reads the toggles synchronously from the bus.
+      publishAnnouncements(next.announcements);
     } catch (error) {
       console.error(error);
     } finally {
@@ -523,20 +568,23 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
     }
   };
 
-  const changeThinking = async (value: string): Promise<void> => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      setSettings(
-        await api.settings.set({
-          thinkingLevel: value === "" ? null : (value as ThinkingLevel)
-        })
-      );
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setSaving(false);
+  const changeModel = async (value: string): Promise<void> => {
+    let model: ModelRef | null = null;
+    if (value) {
+      const [provider, modelId] = value.split("::");
+      model = { provider, modelId };
     }
+    await applyChange({ model });
+  };
+
+  const changeThinking = async (value: string): Promise<void> => {
+    await applyChange({
+      thinkingLevel: value === "" ? null : (value as ThinkingLevel)
+    });
+  };
+
+  const changeAnnouncement = (id: AnnouncementEventId, value: boolean): void => {
+    void applyChange({ announcements: { [id]: value } });
   };
 
   const modelValue = settings?.model ? `${settings.model.provider}::${settings.model.modelId}` : "";
@@ -568,6 +616,14 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
               onClick={() => setTab("providers")}
             >
               Providers
+            </button>
+            <button
+              className="tab"
+              role="tab"
+              aria-selected={tab === "announcements"}
+              onClick={() => setTab("announcements")}
+            >
+              Announcements
             </button>
           </div>
 
@@ -616,6 +672,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }): React.JSX.E
                 </select>
               </label>
             </div>
+          ) : tab === "announcements" ? (
+            settings && (
+              <AnnouncementSettings settings={settings} saving={saving} onChange={changeAnnouncement} />
+            )
           ) : (
             <ProviderSettings
               providers={providers}

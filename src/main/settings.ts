@@ -1,14 +1,30 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AppSettings, ModelRef, SettingsPatch, ThinkingLevel } from "@shared/ipc.js";
+import { ANNOUNCEMENT_EVENTS } from "@shared/ipc.js";
+import type {
+  AnnouncementEventId,
+  AnnouncementSettings,
+  AppSettings,
+  ModelRef,
+  SettingsPatch,
+  ThinkingLevel
+} from "@shared/ipc.js";
 import { webSearchProviderIds } from "./web-tools.js";
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high"];
 
+/** Every announcement on: the pre-settings behaviour is the default. */
+function defaultAnnouncements(): AnnouncementSettings {
+  const out: AnnouncementSettings = {};
+  for (const id of ANNOUNCEMENT_EVENTS) out[id] = true;
+  return out;
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   model: null,
   thinkingLevel: null,
-  webSearchProvider: null
+  webSearchProvider: null,
+  announcements: defaultAnnouncements()
 };
 
 function settingsPath(dataDir: string): string {
@@ -17,7 +33,7 @@ function settingsPath(dataDir: string): string {
 
 /** Drop any part of `raw` that is not a valid settings value. */
 export function normalizeSettings(raw: unknown): AppSettings {
-  const out: AppSettings = { model: null, thinkingLevel: null, webSearchProvider: null };
+  const out: AppSettings = { ...DEFAULT_SETTINGS, announcements: defaultAnnouncements() };
   if (!raw || typeof raw !== "object") return out;
   const value = raw as Record<string, unknown>;
 
@@ -47,6 +63,16 @@ export function normalizeSettings(raw: unknown): AppSettings {
   ) {
     out.webSearchProvider = provider.toLowerCase();
   }
+
+  // Per-event announcement toggles: known ids with boolean values only;
+  // unknown ids and non-boolean values are dropped (the default stays on).
+  const rawAnnouncements = value.announcements;
+  if (rawAnnouncements && typeof rawAnnouncements === "object") {
+    for (const id of ANNOUNCEMENT_EVENTS) {
+      const toggle = (rawAnnouncements as Record<string, unknown>)[id];
+      if (typeof toggle === "boolean") out.announcements[id as AnnouncementEventId] = toggle;
+    }
+  }
   return out;
 }
 
@@ -73,6 +99,7 @@ export function applyPatch(current: AppSettings, patch: SettingsPatch): AppSetti
     model: patch.model !== undefined ? patch.model : current.model,
     thinkingLevel: patch.thinkingLevel !== undefined ? patch.thinkingLevel : current.thinkingLevel,
     webSearchProvider:
-      patch.webSearchProvider !== undefined ? patch.webSearchProvider : current.webSearchProvider
+      patch.webSearchProvider !== undefined ? patch.webSearchProvider : current.webSearchProvider,
+    announcements: { ...current.announcements, ...(patch.announcements ?? {}) }
   };
 }
